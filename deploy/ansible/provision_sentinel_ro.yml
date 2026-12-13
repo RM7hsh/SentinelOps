@@ -1,0 +1,6 @@
+---
+- name: Provision Zero-Trust Read-Only SentinelOps diagnostics account
+  hosts: all
+  become: true
+  roles:
+    - role: sentinel_ro

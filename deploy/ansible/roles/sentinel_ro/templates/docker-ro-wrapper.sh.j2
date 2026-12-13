@@ -1,0 +1,16 @@
+#!/bin/bash
+# SentinelOps Read-Only Docker CLI Wrapper
+if [ "$(id -u)" -eq 0 ]; then
+  exec /usr/bin/docker "$@"
+fi
+
+SUB="${1:-}"
+case "$SUB" in
+  ps|inspect|logs|top|stats|version|info)
+    exec /usr/bin/sudo -n /usr/bin/docker "$@"
+    ;;
+  *)
+    echo "[SECURITY VIOLATION] Command 'docker $SUB' is blocked by SentinelOps Read-Only Policy." >&2
+    exit 1
+    ;;
+esac

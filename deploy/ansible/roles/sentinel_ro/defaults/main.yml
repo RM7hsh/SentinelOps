@@ -1,0 +1,7 @@
+---
+sentinel_ro_user: sentinel-ro
+sentinel_ro_comment: "SentinelOps Zero-Trust Read-Only SRE Agent"
+sentinel_ro_ssh_public_key: ""
+sentinel_ro_acl_paths:
+  - /var/log
+sentinel_ro_enable_docker_wrapper: false

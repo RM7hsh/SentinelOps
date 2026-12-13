@@ -1,0 +1,65 @@
+---
+- name: Ensure POSIX ACL package is installed
+  ansible.builtin.package:
+    name: acl
+    state: present
+
+- name: Discover available read-only log groups
+  ansible.builtin.getent:
+    database: group
+  register: sentinel_groups
+
+- name: Create unprivileged sentinel-ro service user
+  ansible.builtin.user:
+    name: "{{ sentinel_ro_user }}"
+    comment: "{{ sentinel_ro_comment }}"
+    shell: /bin/bash
+    create_home: true
+    groups: "{{ ['systemd-journal', 'adm'] | select('in', sentinel_groups.ansible_facts.getent_group.keys()) | list }}"
+    append: true
+    state: present
+
+- name: Ensure .ssh directory exists for sentinel-ro
+  ansible.builtin.file:
+    path: "/home/{{ sentinel_ro_user }}/.ssh"
+    state: directory
+    owner: "{{ sentinel_ro_user }}"
+    group: "{{ sentinel_ro_user }}"
+    mode: "0700"
+
+- name: Configure authorized_keys for sentinel-ro (key-only, never root)
+  ansible.builtin.copy:
+    content: "{{ sentinel_ro_ssh_public_key }}\n"
+    dest: "/home/{{ sentinel_ro_user }}/.ssh/authorized_keys"
+    owner: "{{ sentinel_ro_user }}"
+    group: "{{ sentinel_ro_user }}"
+    mode: "0600"
+  when: sentinel_ro_ssh_public_key | length > 0
+
+- name: Deploy strictly whitelisted NOPASSWD sudoers policy
+  ansible.builtin.template:
+    src: sudoers-sentinel-ro.j2
+    dest: "/etc/sudoers.d/{{ sentinel_ro_user }}"
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Grant read-only POSIX ACLs on diagnostic log directories
+  ansible.posix.acl:
+    path: "{{ item }}"
+    entity: "{{ sentinel_ro_user }}"
+    etype: user
+    permissions: rX
+    state: present
+  loop: "{{ sentinel_ro_acl_paths }}"
+  ignore_errors: true
+
+- name: Deploy transparent Read-Only Docker CLI wrapper
+  ansible.builtin.template:
+    src: docker-ro-wrapper.sh.j2
+    dest: /usr/local/bin/docker
+    owner: root
+    group: root
+    mode: "0755"
+  when: sentinel_ro_enable_docker_wrapper | bool

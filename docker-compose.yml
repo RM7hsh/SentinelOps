@@ -1,0 +1,18 @@
+services:
+  sentinelops:
+    build: .
+    container_name: sentinelops
+    restart: unless-stopped
+    ports:
+      - "8088:8088"
+    env_file:
+      - .env
+    environment:
+      - SENTINEL_HOST=0.0.0.0
+      - SENTINEL_PORT=8088
+      - SENTINEL_DB_PATH=/app/data/sentinelops.db
+    volumes:
+      - sentinel_data:/app/data
+
+volumes:
+  sentinel_data:

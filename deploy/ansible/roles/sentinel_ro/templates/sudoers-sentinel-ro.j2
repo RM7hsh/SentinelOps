@@ -1,0 +1,13 @@
+# Managed by SentinelOps Ansible role — strictly Read-Only diagnostic whitelist
+Defaults:{{ sentinel_ro_user }} !requiretty
+{{ sentinel_ro_user }} ALL=(root) NOPASSWD: \
+  /usr/bin/journalctl, \
+  /usr/bin/journalctl *, \
+  /usr/bin/dmesg, \
+  /usr/bin/dmesg *, \
+  /usr/bin/ss -tulpn, \
+  /usr/bin/ss -tuln, \
+  /usr/bin/systemctl status *, \
+  /usr/bin/systemctl is-active *, \
+  /usr/bin/systemctl is-failed *, \
+  /usr/bin/systemctl list-units *

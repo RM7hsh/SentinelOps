@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sentinelops
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sentinel-ro
+  namespace: sentinelops
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: sentinel-ro-reader
+rules:
+  # Strict Read-Only inspection across cluster resources; Secrets explicitly omitted
+  - apiGroups: [""]
+    resources: ["nodes", "namespaces", "pods", "pods/log", "services", "endpoints", "events", "persistentvolumeclaims", "configmaps"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.k8s.io", "gateway.networking.k8s.io"]
+    resources: ["ingresses", "gateways", "httproutes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: sentinel-ro-reader-binding
+subjects:
+  - kind: ServiceAccount
+    name: sentinel-ro
+    namespace: sentinelops
+roleRef:
+  kind: ClusterRole
+  name: sentinel-ro-reader
+  apiGroup: rbac.authorization.k8s.io

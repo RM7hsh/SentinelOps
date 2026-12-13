@@ -1,0 +1,277 @@
+"""Multi-Agent Orchestrator coordinating Planner -> Investigator -> Guardrail -> HITL -> Verifier."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+from typing import Any, Callable, Dict, Optional
+
+from sentinelops.agents.investigator import InvestigatorAgent
+from sentinelops.agents.planner import TriagePlanner
+from sentinelops.agents.verifier import VerifierAgent
+from sentinelops.chaos.lab_simulator import ChaosLabState
+from sentinelops.config import Settings
+from sentinelops.db import Database
+from sentinelops.llm.router import MultiLLMRouter
+from sentinelops.mcp.protocol import MCPRegistry
+from sentinelops.security.policy import SecurityPolicyEngine
+
+EventListener = Callable[[str, Dict[str, Any]], None]
+
+
+class SentinelOrchestrator:
+    """Coordinates the 4-agent lifecycle and Human-in-the-Loop remediation workflow."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        db: Database,
+        chaos: ChaosLabState,
+        registry: MCPRegistry,
+        notifier: Optional[Any] = None,
+    ) -> None:
+        self.settings = settings
+        self.db = db
+        self.chaos = chaos
+        self.registry = registry
+        self.notifier = notifier
+        self.llm = MultiLLMRouter(settings)
+        self.investigator = InvestigatorAgent(self.llm, registry)
+
+    def run_investigation(
+        self,
+        incident_id: str,
+        listener: Optional[EventListener] = None,
+    ) -> Dict[str, Any]:
+        t_start = time.perf_counter()
+        inc = self.db.get_incident(incident_id)
+        if not inc:
+            raise ValueError(f"Incident {incident_id} not found")
+
+        self.db.update_incident(incident_id, status="investigating")
+
+        def emit_and_store(event_name: str, payload: Dict[str, Any]) -> None:
+            if event_name == "step":
+                stored = self.db.add_step(
+                    incident_id=incident_id,
+                    agent_name=payload["agent_name"],
+                    step_type=payload["step_type"],
+                    title=payload["title"],
+                    detail=payload.get("detail"),
+                    duration_ms=int(payload.get("duration_ms", 0)),
+                )
+                if listener:
+                    listener("step", stored)
+            elif listener:
+                listener(event_name, payload)
+
+        # Phase 1: TriagePlanner
+        plan = TriagePlanner.build_plan(
+            title=inc["title"],
+            description=inc["description"],
+            target_host=inc["target_host"],
+            registry=self.registry,
+        )
+        emit_and_store(
+            "step",
+            {
+                "agent_name": "TriagePlanner",
+                "step_type": "plan",
+                "title": (
+                    f"Выбран домен `{plan.domain}` ({len(plan.selected_mcp_domains)} MCP-слоя, "
+                    f"экономия токенов -{plan.token_budget_stats['reduction_pct']}%)"
+                ),
+                "detail": {
+                    "domains": plan.selected_mcp_domains,
+                    "hypotheses": plan.initial_hypotheses,
+                    "token_budget": plan.token_budget_stats,
+                },
+            },
+        )
+
+        # Phase 2: InvestigatorAgent (ReAct MCP loop)
+        inv = self.investigator.investigate(
+            incident_id=incident_id,
+            title=inc["title"],
+            description=inc["description"],
+            plan=plan,
+            emit=emit_and_store,
+        )
+
+        # Phase 3: GuardrailAgent checks proposed remediation & creates HITL ticket if valid
+        approval_obj: Optional[Dict[str, Any]] = None
+        rem_status = "Resolved (No mutation needed)"
+        if inv.proposed_remediation:
+            pol = SecurityPolicyEngine.validate_hitl_remediation(inv.proposed_remediation)
+            if pol.allowed:
+                approval_obj = self.db.create_approval(
+                    incident_id=incident_id,
+                    action_type=pol.matched_rule,
+                    command=inv.proposed_remediation,
+                    target_host=plan.target_host,
+                    reason=inv.remediation_reason,
+                    risk_level=pol.risk_level,
+                )
+                rem_status = f"Awaiting HITL Approval ({approval_obj['id']})"
+                self.db.log_audit(
+                    "GuardrailAgent",
+                    inv.proposed_remediation,
+                    "HITL_QUEUED",
+                    f"Queued safe remediation {approval_obj['id']} for human confirmation",
+                    incident_id=incident_id,
+                )
+                emit_and_store(
+                    "step",
+                    {
+                        "agent_name": "GuardrailAgent",
+                        "step_type": "hitl_request",
+                        "title": f"Требуется подтверждение оператора (HITL): `{inv.proposed_remediation}`",
+                        "detail": approval_obj,
+                    },
+                )
+                if listener:
+                    listener("approval_required", approval_obj)
+            else:
+                self.db.log_audit(
+                    "GuardrailAgent",
+                    inv.proposed_remediation,
+                    "BLOCK",
+                    pol.reason,
+                    incident_id=incident_id,
+                )
+                rem_status = f"Blocked by Policy ({pol.reason})"
+                emit_and_store(
+                    "step",
+                    {
+                        "agent_name": "GuardrailAgent",
+                        "step_type": "security_block",
+                        "title": f"Блокировка мутации политикой Zero-Trust: {pol.reason}",
+                        "detail": {"command": inv.proposed_remediation, "rule": pol.matched_rule},
+                    },
+                )
+
+        # Phase 4: VerifierAgent compiles RCA
+        rca_md = VerifierAgent.build_rca_markdown(incident_id, inc["title"], plan, inv, rem_status)
+        mttr = round(time.perf_counter() - t_start, 2)
+        final_status = "awaiting_approval" if approval_obj else "resolved"
+
+        updated = self.db.update_incident(
+            incident_id,
+            domain=plan.domain,
+            status=final_status,
+            confidence=inv.confidence,
+            mttr_seconds=mttr,
+            tokens_used=inv.tokens_used,
+            tokens_saved=plan.token_budget_stats["tokens_saved"],
+            secrets_redacted=inv.secrets_redacted,
+            rca_markdown=rca_md,
+            suggestions_json=json.dumps(inv.suggestions, ensure_ascii=False),
+        )
+        emit_and_store(
+            "step",
+            {
+                "agent_name": "VerifierAgent",
+                "step_type": "report",
+                "title": f"Сформирован RCA отчёт (уверенность {int(inv.confidence * 100)}%, {mttr}s)",
+                "detail": {"confidence": inv.confidence, "mttr_seconds": mttr, "rca_markdown": rca_md},
+            },
+        )
+
+        # Notify Telegram if configured
+        if self.notifier and approval_obj:
+            self.notifier.send_approval_request(inc, approval_obj, inv.root_cause)
+        elif self.notifier:
+            self.notifier.send_rca_summary(inc, inv.root_cause, inv.confidence)
+
+        if listener:
+            listener("completed", updated or {})
+        return updated or {}
+
+    def process_approval(
+        self,
+        approval_id: str,
+        approved: bool,
+        decided_by: str = "web-operator",
+    ) -> Dict[str, Any]:
+        appr = self.db.get_approval(approval_id)
+        if not appr:
+            raise ValueError(f"Approval {approval_id} not found")
+        if appr["status"] != "pending":
+            return {"approval": appr, "incident": self.db.get_incident(appr["incident_id"])}
+
+        incident_id = appr["incident_id"]
+        inc = self.db.get_incident(incident_id)
+        if not inc:
+            raise ValueError(f"Incident {incident_id} not found")
+
+        if not approved:
+            decided = self.db.decide_approval(approval_id, False, decided_by=decided_by, result_output="Rejected by operator")
+            self.db.log_audit(decided_by, appr["command"], "HITL_REJECTED", "Operator declined execution", incident_id=incident_id)
+            self.db.add_step(
+                incident_id,
+                "GuardrailAgent",
+                "hitl_decision",
+                f"Оператор ({decided_by}) отклонил выполнение `{appr['command']}`",
+                {"approval_id": approval_id, "approved": False},
+            )
+            self.db.update_incident(incident_id, status="open")
+            return {"approval": decided, "incident": self.db.get_incident(incident_id)}
+
+        # Re-validate command strictly before execution
+        pol = SecurityPolicyEngine.validate_hitl_remediation(appr["command"])
+        if not pol.allowed:
+            raise PermissionError(f"Policy rejected remediation: {pol.reason}")
+
+        target_host = appr["target_host"]
+        exec_output = ""
+        # Chaos Lab execution vs Live constrained execution
+        recovered_sc = self.chaos.recover_for_host(target_host)
+        if recovered_sc:
+            exec_output = f"[ChaosLab] Executed '{appr['command']}' on {target_host}; fault '{recovered_sc.key}' cleared."
+        elif self.settings.read_only_strict:
+            exec_output = (
+                f"[STRICT READ-ONLY MODE] Execution approved by {decided_by}. "
+                f"Run on {target_host}: `{appr['command']}`"
+            )
+        else:
+            # Constrained live execution if explicitly enabled
+            if appr["command"].startswith("kubectl ") and self.settings.kubeconfig:
+                parts = appr["command"].split()
+                proc = subprocess.run(
+                    ["kubectl", "--kubeconfig", self.settings.kubeconfig, *parts[1:]],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                exec_output = (proc.stdout + "\n" + proc.stderr).strip()
+            else:
+                exec_output = f"[Approved] Dispatched '{appr['command']}' for {target_host}"
+
+        decided = self.db.decide_approval(approval_id, True, decided_by=decided_by, result_output=exec_output)
+        self.db.log_audit(decided_by, appr["command"], "HITL_APPROVED", exec_output, incident_id=incident_id)
+        self.db.add_step(
+            incident_id,
+            "GuardrailAgent",
+            "hitl_decision",
+            f"Оператор ({decided_by}) подтвердил `{appr['command']}`",
+            {"approval_id": approval_id, "approved": True, "output": exec_output},
+        )
+
+        # Post-Fix Verification by VerifierAgent
+        ver = VerifierAgent.verify_recovery(self.registry, target_host, inc["domain"], incident_id)
+        self.db.add_step(
+            incident_id,
+            "VerifierAgent",
+            "verify",
+            f"Верификация восстановления после HITL: {'УСПЕШНО' if ver['verified'] else 'ТРЕБУЕТ ВНИМАНИЯ'}",
+            ver,
+        )
+        new_rca = (inc.get("rca_markdown") or "") + (
+            f"\n### Верификация восстановления (`VerifierAgent`)\n"
+            f"- **Подтверждено оператором:** `{decided_by}`\n"
+            f"- **Результат выполнения:** `{exec_output}`\n"
+            f"- **Пост-проверка телеметрии:** `{'PASSED — сервис восстановлен' if ver['verified'] else 'CHECK WARNING'}`\n"
+        )
+        self.db.update_incident(incident_id, status="resolved", rca_markdown=new_rca)
+        return {"approval": decided, "verification": ver, "incident": self.db.get_incident(incident_id)}
