@@ -83,11 +83,30 @@ async function loadAudit() {
   }
 }
 
+const AGENT_NODE_IDS = [
+  'RootMetaOrchestrator',
+  'TriagePlanner',
+  'ObservabilitySpecialist',
+  'LinuxKernelSpecialist',
+  'K8sNetSpecialist',
+  'InvestigatorAgent',
+  'CausalCorrelatorAgent',
+  'GuardrailAgent',
+  'VerifierAgent',
+];
+
 function updatePipeline(steps) {
   const seen = new Set((steps || []).map(s => s.agent_name));
-  for (const name of ['TriagePlanner', 'InvestigatorAgent', 'GuardrailAgent', 'VerifierAgent']) {
+  for (const name of AGENT_NODE_IDS) {
     const node = document.getElementById(`node-${name}`);
-    if (node) node.className = 'agent-node' + (seen.has(name) ? ' done' : '');
+    if (!node) continue;
+    if (name === 'RootMetaOrchestrator') {
+      node.className = 'meta-banner' + (seen.has(name) ? ' done' : '');
+      const st = document.getElementById('metaStateBadge');
+      if (st) st.textContent = seen.has(name) ? 'ORCHESTRATED' : 'READY';
+    } else {
+      node.className = 'agent-node' + (seen.has(name) ? ' done' : '');
+    }
   }
 }
 
@@ -206,17 +225,56 @@ function renderIncident(inc) {
 
   const sugSec = document.getElementById('suggestionsSection');
   const sugChips = document.getElementById('suggestionsChips');
+  const originBadge = document.getElementById('suggestionsOriginBadge');
   sugChips.replaceChildren();
-  if ((inc.suggestions || []).length) {
+
+  let dynamicActions = [];
+  let synthSource = 'Meta-Orchestrator';
+  for (const st of (inc.steps || [])) {
+    if (st.agent_name === 'CausalCorrelatorAgent' && st.detail && Array.isArray(st.detail.next_actions)) {
+      dynamicActions = st.detail.next_actions;
+      if (st.detail.synthesis_source) synthSource = st.detail.synthesis_source;
+    }
+  }
+  if (!dynamicActions.length && (inc.suggestions || []).length) {
+    dynamicActions = (inc.suggestions || []).map(s => ({
+      title: s,
+      prompt: s,
+      tool_hint: 'query_metrics',
+      priority: 'medium',
+    }));
+  }
+
+  if (dynamicActions.length) {
     sugSec.style.display = 'block';
-    for (const s of inc.suggestions) {
-      const chip = el('button', 'chip', s);
-      chip.type = 'button';
-      chip.onclick = () => {
-        document.getElementById('incTitle').value = s;
+    if (originBadge) originBadge.textContent = synthSource;
+    for (const act of dynamicActions) {
+      const card = el('button', 'action-card');
+      card.type = 'button';
+      card.appendChild(el('div', 'action-card-title', act.title || act.prompt));
+      const meta = el('div', 'action-card-meta');
+      meta.appendChild(el('span', null, `MCP: ${act.tool_hint || 'auto'} · [${String(act.priority || 'medium').toUpperCase()}]`));
+      meta.appendChild(el('span', 'badge investigating', '⚡ Запустить'));
+      card.appendChild(meta);
+      card.onclick = async () => {
+        const promptTitle = act.prompt || act.title;
+        document.getElementById('incTitle').value = promptTitle;
         document.getElementById('incHost').value = inc.target_host || '';
+        const res = await fetchJSON('/api/incidents', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: promptTitle,
+            target_host: inc.target_host || '',
+            description: `Triggered dynamically by RootMetaOrchestrator from ${inc.id}`,
+            auto_investigate: false,
+          }),
+        });
+        await loadIncidents();
+        renderIncident(res.incident);
+        startSSE(res.incident.id);
       };
-      sugChips.appendChild(chip);
+      sugChips.appendChild(card);
     }
   } else {
     sugSec.style.display = 'none';
@@ -245,7 +303,13 @@ function startSSE(incidentId) {
     const step = JSON.parse(e.data);
     appendStepElement(step);
     const node = document.getElementById(`node-${step.agent_name}`);
-    if (node) node.className = 'agent-node done';
+    if (node) {
+      if (step.agent_name === 'RootMetaOrchestrator') {
+        node.className = 'meta-banner done';
+      } else {
+        node.className = 'agent-node done';
+      }
+    }
   });
   es.addEventListener('completed', async () => {
     es.close();
@@ -290,14 +354,132 @@ async function runTelemetry(kind) {
   loadAudit();
 }
 
+function renderTopologySvg(edges, faultHosts) {
+  const host = document.getElementById('topologySvgHost');
+  if (!host) return;
+  const faultSet = new Set(faultHosts || []);
+  const nodesMap = new Map();
+  const ranks = {
+    'rm-gateway': 0, 'haproxy-vip': 1, 'telemetry-api': 1, 'telemetry-ingestor': 1,
+    'valkey': 2, 'postgresql-cnpg': 2, 'victoriametrics': 2, 'victorialogs': 2,
+    'rook-ceph': 3, 'k8s-w-01': 3, 'k8s-w-02': 3, 'obs-01': 3, 'telemetry-worker-01': 3,
+  };
+  for (const e of edges || []) {
+    if (!nodesMap.has(e.source)) nodesMap.set(e.source, { id: e.source, col: ranks[e.source] ?? 1 });
+    if (!nodesMap.has(e.target)) nodesMap.set(e.target, { id: e.target, col: ranks[e.target] ?? 2 });
+  }
+  const byCol = [[], [], [], []];
+  for (const n of nodesMap.values()) byCol[Math.min(3, Math.max(0, n.col))].push(n);
+
+  const W = 780, H = 310;
+  const colX = [85, 275, 485, 680];
+  for (let c = 0; c < 4; c++) {
+    const arr = byCol[c];
+    arr.forEach((n, idx) => {
+      n.x = colX[c];
+      n.y = Math.round(((idx + 1) / (arr.length + 1)) * (H - 30) + 15);
+    });
+  }
+
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.setAttribute('width', '100%');
+  svg.setAttribute('height', '300');
+
+  const defs = document.createElementNS(ns, 'defs');
+  const marker = document.createElementNS(ns, 'marker');
+  marker.setAttribute('id', 'arrow');
+  marker.setAttribute('viewBox', '0 0 10 10');
+  marker.setAttribute('refX', '8');
+  marker.setAttribute('refY', '5');
+  marker.setAttribute('markerWidth', '6');
+  marker.setAttribute('markerHeight', '6');
+  marker.setAttribute('orient', 'auto-start-reverse');
+  const mp = document.createElementNS(ns, 'path');
+  mp.setAttribute('d', 'M 0 1 L 10 5 L 0 9 z');
+  mp.setAttribute('fill', '#38bdf8');
+  marker.appendChild(mp);
+  defs.appendChild(marker);
+  svg.appendChild(defs);
+
+  for (const e of edges || []) {
+    const a = nodesMap.get(e.source), b = nodesMap.get(e.target);
+    if (!a || !b) continue;
+    const isFault = faultSet.has(a.id) || faultSet.has(b.id);
+    const line = document.createElementNS(ns, 'line');
+    line.setAttribute('x1', a.x + 56);
+    line.setAttribute('y1', a.y);
+    line.setAttribute('x2', b.x - 58);
+    line.setAttribute('y2', b.y);
+    line.setAttribute('stroke', isFault ? '#f43f5e' : '#334155');
+    line.setAttribute('stroke-width', isFault ? '2.2' : '1.5');
+    line.setAttribute('marker-end', 'url(#arrow)');
+    svg.appendChild(line);
+
+    const lbl = document.createElementNS(ns, 'text');
+    lbl.setAttribute('x', Math.round((a.x + b.x) / 2));
+    lbl.setAttribute('y', Math.round((a.y + b.y) / 2) - 4);
+    lbl.setAttribute('fill', '#64748b');
+    lbl.setAttribute('font-size', '9.5');
+    lbl.setAttribute('text-anchor', 'middle');
+    lbl.textContent = e.relation;
+    svg.appendChild(lbl);
+  }
+
+  for (const n of nodesMap.values()) {
+    const isFault = faultSet.has(n.id);
+    const g = document.createElementNS(ns, 'g');
+    const rect = document.createElementNS(ns, 'rect');
+    rect.setAttribute('x', n.x - 56);
+    rect.setAttribute('y', n.y - 16);
+    rect.setAttribute('width', '112');
+    rect.setAttribute('height', '32');
+    rect.setAttribute('rx', '7');
+    rect.setAttribute('fill', isFault ? '#450a0a' : '#0f172a');
+    rect.setAttribute('stroke', isFault ? '#f43f5e' : '#0ea5e9');
+    rect.setAttribute('stroke-width', '1.4');
+    g.appendChild(rect);
+
+    const txt = document.createElementNS(ns, 'text');
+    txt.setAttribute('x', n.x);
+    txt.setAttribute('y', n.y + 4);
+    txt.setAttribute('fill', isFault ? '#fecaca' : '#e2e8f0');
+    txt.setAttribute('font-size', '11');
+    txt.setAttribute('font-weight', '600');
+    txt.setAttribute('text-anchor', 'middle');
+    txt.textContent = n.id;
+    g.appendChild(txt);
+    svg.appendChild(g);
+  }
+  host.replaceChildren(svg);
+}
+
 async function loadTopology() {
   const data = await fetchJSON('/api/topology');
   document.getElementById('topologyMermaid').textContent = data.mermaid || '';
+  renderTopologySvg(data.edges || [], data.active_fault_hosts || []);
 }
 
 async function runBench() {
-  document.getElementById('benchOut').textContent = 'Выполняется бенчмарк по всем Chaos-сценариям...';
+  document.getElementById('benchOut').textContent = 'Выполняется бенчмарк по всем 7 Chaos-сценариям...';
   const data = await fetchJSON('/api/benchmarks', { method: 'POST' });
+  const bars = document.getElementById('benchVisualBars');
+  if (bars && data.summary) {
+    bars.innerHTML = '';
+    const box = el('div', 'card');
+    box.style.background = '#09101f';
+    const avgTok = data.summary.avg_tokens_used || 1400;
+    const redPct = data.summary.avg_token_reduction_pct || 97;
+    box.appendChild(el('div', null, `Сравнение расхода токенов: Базовый агент (60 000 tok) vs SentinelOps (~${avgTok} tok · эконом. -${redPct}%)`));
+    const barWrap = el('div');
+    barWrap.style.cssText = 'margin-top:8px; height:14px; background:#1e293b; border-radius:999px; overflow:hidden;';
+    const fill = el('div');
+    fill.style.cssText = `height:100%; width:${Math.max(3, 100 - redPct)}%; background:linear-gradient(90deg, #10b981, #00e5ff);`;
+    barWrap.appendChild(fill);
+    box.appendChild(barWrap);
+    bars.appendChild(box);
+  }
   document.getElementById('benchOut').textContent = JSON.stringify(data, null, 2);
 }
 
@@ -317,6 +499,26 @@ async function loadPosture() {
     card.appendChild(el('div', null, `${c.framework}: ${c.evidence}`));
     list.appendChild(card);
   }
+
+  try {
+    const fstec = await fetchJSON('/api/v2/security/fstec-matrix', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ facts: { astra_zps_enabled: true, parsec_mac_active: true } }),
+    });
+    const fb = document.getElementById('fstecScoreBadge');
+    if (fb) fb.textContent = `${fstec.compliance_score_pct}% (${fstec.controls_passed}/${fstec.controls_evaluated})`;
+    const fl = document.getElementById('fstecList');
+    if (fl) {
+      fl.replaceChildren();
+      for (const ctrl of (fstec.all_controls || [])) {
+        const row = el('div', 'audit-row');
+        row.appendChild(el('span', `badge ${ctrl.passed ? 'PASS' : 'WARN'}`, ctrl.passed ? 'PASS' : 'TODO'));
+        row.appendChild(document.createTextNode(` [${ctrl.framework}] ${ctrl.control_id}: ${ctrl.title}`));
+        fl.appendChild(row);
+      }
+    }
+  } catch (e) { console.error(e); }
 }
 
 async function loadRunbooks() {

@@ -35,6 +35,10 @@ def test_full_4_agent_oom_investigation_and_hitl_recovery(tmp_path: Path) -> Non
     assert result["tokens_saved"] > 50000
     assert len(result["approvals"]) == 1
     assert result["approvals"][0]["command"] == "systemctl restart telemetry-ingestor.service"
+    step_agents = {s["agent_name"] for s in result["steps"]}
+    assert "RootMetaOrchestrator" in step_agents
+    assert "CausalCorrelatorAgent" in step_agents
+    assert "ObservabilitySpecialist" in step_agents
 
     # Approve via HITL and confirm VerifierAgent clears fault and resolves incident
     appr_id = result["approvals"][0]["id"]

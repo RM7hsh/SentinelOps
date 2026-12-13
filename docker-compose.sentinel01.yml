@@ -4,8 +4,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 512m
-          cpus: "1.0"
+          memory: 2048m
+          cpus: "4.0"
     volumes:
       - sentinel_data:/app/data
       - /opt/sentinelops/secrets:/app/secrets:ro

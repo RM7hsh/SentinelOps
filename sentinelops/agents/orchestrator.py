@@ -8,6 +8,7 @@ import time
 from typing import Any, Callable, Dict, Optional
 
 from sentinelops.agents.investigator import InvestigatorAgent
+from sentinelops.agents.meta_orchestrator import DomainSpecialistSwarm, DynamicMetaAdvisor
 from sentinelops.agents.planner import TriagePlanner
 from sentinelops.agents.verifier import VerifierAgent
 from sentinelops.chaos.lab_simulator import ChaosLabState
@@ -38,6 +39,8 @@ class SentinelOrchestrator:
         self.notifier = notifier
         self.llm = MultiLLMRouter(settings)
         self.investigator = InvestigatorAgent(self.llm, registry)
+        self.swarm = DomainSpecialistSwarm(registry)
+        self.meta_advisor = DynamicMetaAdvisor(self.llm)
 
     def run_investigation(
         self,
@@ -66,12 +69,25 @@ class SentinelOrchestrator:
             elif listener:
                 listener(event_name, payload)
 
-        # Phase 1: TriagePlanner
+        # Phase 0 & 1: RootMetaOrchestrator + TriagePlanner
         plan = TriagePlanner.build_plan(
             title=inc["title"],
             description=inc["description"],
             target_host=inc["target_host"],
             registry=self.registry,
+        )
+        emit_and_store(
+            "step",
+            {
+                "agent_name": "RootMetaOrchestrator",
+                "step_type": "orchestrate",
+                "title": f"Meta-Orchestrator активировал иерархию 8 агентов для `{plan.target_host or 'cluster'}`",
+                "detail": {
+                    "domain": plan.domain,
+                    "specialists": ["ObservabilitySpecialist", "LinuxKernelSpecialist", "K8sNetSpecialist"],
+                    "target_host": plan.target_host,
+                },
+            },
         )
         emit_and_store(
             "step",
@@ -90,6 +106,31 @@ class SentinelOrchestrator:
             },
         )
 
+        # Phase 1.5: Parallel Domain Specialist Swarm
+        specialist_results = self.swarm.gather_parallel(
+            incident_id=incident_id,
+            host=plan.target_host,
+            domains=plan.selected_mcp_domains,
+            symptom_text=f"{inc['title']} {inc['description']}",
+        )
+        extra_redacted = 0
+        for sp in specialist_results:
+            extra_redacted += sp.secrets_redacted
+            emit_and_store(
+                "step",
+                {
+                    "agent_name": sp.agent_name,
+                    "step_type": "specialist",
+                    "title": f"[{sp.agent_name}] Собраны факты ({len(sp.tool_calls)} MCP, находок: {len(sp.findings)})",
+                    "detail": {
+                        "domain": sp.domain,
+                        "findings": sp.findings,
+                        "tool_calls": sp.tool_calls,
+                    },
+                    "duration_ms": sp.duration_ms,
+                },
+            )
+
         # Phase 2: InvestigatorAgent (ReAct MCP loop)
         inv = self.investigator.investigate(
             incident_id=incident_id,
@@ -97,6 +138,28 @@ class SentinelOrchestrator:
             description=inc["description"],
             plan=plan,
             emit=emit_and_store,
+        )
+
+        # Phase 2.5: CausalCorrelatorAgent + Dynamic Meta-Orchestrator Next-Best-Actions
+        meta_bundle = self.meta_advisor.correlate_and_recommend(
+            title=inc["title"],
+            host=plan.target_host,
+            domain=plan.domain,
+            root_cause=inv.root_cause,
+            specialist_results=specialist_results,
+            existing_suggestions=inv.suggestions,
+        )
+        emit_and_store(
+            "step",
+            {
+                "agent_name": "CausalCorrelatorAgent",
+                "step_type": "correlation",
+                "title": (
+                    f"Корреляция L1–L6 завершена ({meta_bundle['causal_ranking']['observation_count']} сигналов, "
+                    f"сжатие шума {meta_bundle['causal_ranking'].get('noise_reduction_pct', 0)}%)"
+                ),
+                "detail": meta_bundle,
+            },
         )
 
         # Phase 3: GuardrailAgent checks proposed remediation & creates HITL ticket if valid
@@ -156,6 +219,7 @@ class SentinelOrchestrator:
         mttr = round(time.perf_counter() - t_start, 2)
         final_status = "awaiting_approval" if approval_obj else "resolved"
 
+        dyn_prompts = [a.get("prompt") or a.get("title", "") for a in meta_bundle["next_actions"] if a]
         updated = self.db.update_incident(
             incident_id,
             domain=plan.domain,
@@ -164,9 +228,9 @@ class SentinelOrchestrator:
             mttr_seconds=mttr,
             tokens_used=inv.tokens_used,
             tokens_saved=plan.token_budget_stats["tokens_saved"],
-            secrets_redacted=inv.secrets_redacted,
+            secrets_redacted=inv.secrets_redacted + extra_redacted,
             rca_markdown=rca_md,
-            suggestions_json=json.dumps(inv.suggestions, ensure_ascii=False),
+            suggestions_json=json.dumps(dyn_prompts or inv.suggestions, ensure_ascii=False),
         )
         emit_and_store(
             "step",

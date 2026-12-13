@@ -42,7 +42,7 @@
           <input id="incTitle" placeholder="Название инцидента или вопрос агенту" required />
           <input id="incHost" placeholder="Целевой узел (например: k8s-w-02)" />
           <textarea id="incDesc" rows="2" placeholder="Симптомы или текст алерта..."></textarea>
-          <button type="submit" class="primary">Запустить 4-агентный разбор</button>
+          <button type="submit" class="primary">Запустить 8-агентный разбор</button>
         </form>
       </section>
 
@@ -64,11 +64,22 @@
       </div>
 
       <div id="pane-investigate" class="view-pane active">
-        <div class="pipeline" id="pipelineStrip">
+        <div class="meta-banner" id="node-RootMetaOrchestrator">
+          <div>
+            <strong>0. RootMetaOrchestrator</strong>
+            <span id="metaSynthesisTag" style="margin-left:8px; color:var(--text-muted); font-size:11.5px;">Динамическая оркестрация 8 агентов &amp; синтез Next-Best-Actions</span>
+          </div>
+          <span class="badge investigating" id="metaStateBadge">READY</span>
+        </div>
+        <div class="pipeline-8" id="pipelineStrip">
           <div class="agent-node" id="node-TriagePlanner"><strong>1. Planner</strong><span>Скоупинг MCP</span></div>
-          <div class="agent-node" id="node-InvestigatorAgent"><strong>2. Investigator</strong><span>ReAct + MCP</span></div>
-          <div class="agent-node" id="node-GuardrailAgent"><strong>3. Guardrail</strong><span>Zero-Trust + HITL</span></div>
-          <div class="agent-node" id="node-VerifierAgent"><strong>4. Verifier</strong><span>RCA + Recovery</span></div>
+          <div class="agent-node" id="node-ObservabilitySpecialist"><strong>2. ObsAgent</strong><span>VM / Logs / AM</span></div>
+          <div class="agent-node" id="node-LinuxKernelSpecialist"><strong>3. LinuxAgent</strong><span>SSH / PSI / OS</span></div>
+          <div class="agent-node" id="node-K8sNetSpecialist"><strong>4. K8sNet</strong><span>Pods / BGP / DNS</span></div>
+          <div class="agent-node" id="node-InvestigatorAgent"><strong>5. Investigator</strong><span>ReAct DeepSeek</span></div>
+          <div class="agent-node" id="node-CausalCorrelatorAgent"><strong>6. Causal DAG</strong><span>Корреляция L1–L6</span></div>
+          <div class="agent-node" id="node-GuardrailAgent"><strong>7. Guardrail</strong><span>Zero-Trust + HITL</span></div>
+          <div class="agent-node" id="node-VerifierAgent"><strong>8. Verifier</strong><span>RCA + Recovery</span></div>
         </div>
 
         <div id="activeHeader" class="card" style="display:none;">
@@ -101,21 +112,32 @@
         </div>
 
         <div id="suggestionsSection" style="display:none;">
-          <h2 class="section-title">Рекомендуемые следующие шаги</h2>
-          <div id="suggestionsChips" class="chips"></div>
+          <h2 class="section-title">
+            <span>Динамические рекомендации RootMetaOrchestrator</span>
+            <span id="suggestionsOriginBadge" class="badge investigating">LIVE AI</span>
+          </h2>
+          <div id="suggestionsChips" class="next-actions-grid"></div>
         </div>
       </div>
 
       <div id="pane-topology" class="view-pane">
         <div class="card">
-          <h2 class="section-title">Граф зависимостей и Blast Radius (Mermaid)</h2>
-          <pre id="topologyMermaid" class="step-body" style="margin:0;"></pre>
+          <h2 class="section-title">
+            <span>Интерактивный граф зависимостей сервисов и Blast Radius</span>
+            <button type="button" onclick="loadTopology()" style="padding:2px 8px; font-size:11px;">Обновить граф</button>
+          </h2>
+          <div id="topologySvgHost" class="topology-svg-box"></div>
+          <details style="margin-top:10px;">
+            <summary style="cursor:pointer; font-size:12px; color:var(--text-muted);">Показать текстовый Mermaid DAG</summary>
+            <pre id="topologyMermaid" class="step-body" style="margin-top:8px;"></pre>
+          </details>
         </div>
         <div class="card">
           <h2 class="section-title">
             <span>Сквозной бенчмарк всех 7 Chaos-сценариев</span>
             <button type="button" class="primary" onclick="runBench()">Запустить Benchmark</button>
           </h2>
+          <div id="benchVisualBars" style="margin-bottom:10px;"></div>
           <pre id="benchOut" class="step-body" style="margin:0;">Нажмите «Запустить Benchmark» для прогона всех сценариев, коррелятора и детектора аномалий.</pre>
         </div>
       </div>
@@ -123,11 +145,18 @@
       <div id="pane-security" class="view-pane">
         <div class="card">
           <h2 class="section-title">
-            <span>Оценка Zero-Trust Posture</span>
+            <span>Оценка Zero-Trust Posture &amp; Матрица FSTEC-239 / CIS</span>
             <span id="postureScore" class="badge PASS">—</span>
           </h2>
         </div>
         <div id="postureList" style="display:flex; flex-direction:column; gap:8px;"></div>
+        <div class="card" style="margin-top:4px;">
+          <h2 class="section-title">
+            <span>Детализация матрицы комплаенса (FSTEC-239 / CIS Linux / CIS K8s)</span>
+            <span id="fstecScoreBadge" class="badge PASS">—</span>
+          </h2>
+          <div id="fstecList" style="display:flex; flex-direction:column; gap:6px;"></div>
+        </div>
       </div>
 
       <div id="pane-runbooks" class="view-pane">
