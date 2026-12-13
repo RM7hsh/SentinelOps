@@ -7,10 +7,17 @@ services:
       - "8088:8088"
     env_file:
       - .env
+    extra_hosts:
+      - "api.telegram.org:149.154.167.220"
     environment:
       - SENTINEL_HOST=0.0.0.0
       - SENTINEL_PORT=8088
       - SENTINEL_DB_PATH=/app/data/sentinelops.db
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8088/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     volumes:
       - sentinel_data:/app/data
 

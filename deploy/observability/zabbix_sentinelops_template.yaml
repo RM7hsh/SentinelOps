@@ -1,0 +1,59 @@
+zabbix_export:
+  version: '7.0'
+  template_groups:
+    - uuid: a4e1b2c3d4e540008000000000000001
+      name: Templates/Applications
+  templates:
+    - uuid: a4e1b2c3d4e540008000000000000002
+      template: 'SentinelOps AIOps Platform'
+      name: 'SentinelOps AIOps Platform'
+      description: 'Monitoring template for SentinelOps multi-agent SRE service (/api/health and /metrics)'
+      groups:
+        - name: Templates/Applications
+      items:
+        - uuid: a4e1b2c3d4e540008000000000000010
+          name: 'SentinelOps API Health'
+          type: HTTP_AGENT
+          key: sentinelops.health
+          delay: 30s
+          url: 'http://{HOST.CONN}:8088/api/health'
+          value_type: TEXT
+          triggers:
+            - uuid: a4e1b2c3d4e540008000000000000011
+              expression: 'nodata(/SentinelOps AIOps Platform/sentinelops.health,3m)=1'
+              name: 'SentinelOps API is unreachable for 3 minutes'
+              priority: HIGH
+        - uuid: a4e1b2c3d4e540008000000000000012
+          name: 'SentinelOps Prometheus Metrics'
+          type: HTTP_AGENT
+          key: sentinelops.metrics.raw
+          delay: 30s
+          url: 'http://{HOST.CONN}:8088/metrics'
+          value_type: TEXT
+        - uuid: a4e1b2c3d4e540008000000000000013
+          name: 'SentinelOps Incidents Awaiting HITL'
+          type: DEPENDENT
+          key: sentinelops.incidents.awaiting_hitl
+          master_item:
+            key: sentinelops.metrics.raw
+          preprocessing:
+            - type: REGEX
+              parameters:
+                - 'sentinelops_incidents_total\{status="awaiting_approval"\}\s+(\d+)'
+                - '\1'
+          triggers:
+            - uuid: a4e1b2c3d4e540008000000000000014
+              expression: 'last(/SentinelOps AIOps Platform/sentinelops.incidents.awaiting_hitl)>0'
+              name: 'SentinelOps has pending HITL approval tickets'
+              priority: WARNING
+        - uuid: a4e1b2c3d4e540008000000000000015
+          name: 'SentinelOps Cumulative LLM Tokens Saved'
+          type: DEPENDENT
+          key: sentinelops.tokens.saved
+          master_item:
+            key: sentinelops.metrics.raw
+          preprocessing:
+            - type: REGEX
+              parameters:
+                - 'sentinelops_tokens_saved_total\s+(\d+)'
+                - '\1'

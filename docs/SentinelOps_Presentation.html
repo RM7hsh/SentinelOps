@@ -107,10 +107,10 @@
       и автоматическую пост-верификацию восстановления сервисов.
     </p>
     <div class="grid-4" style="margin-top:28px;">
-      <div class="card accent-cyan"><div class="big-num cyan">4 агента</div><p>Planner → Investigator → Guardrail → Verifier</p></div>
-      <div class="card accent-green"><div class="big-num">-98%</div><p>Экономия контекста LLM (1 102 vs 60 000 токенов)</p></div>
-      <div class="card accent-green"><div class="big-num">4 уровня</div><p>Zero-Trust защита ОС, RBAC, Policy Gate, Redactor</p></div>
-      <div class="card accent-amber"><div class="big-num cyan">100%</div><p>On-Premises &amp; поддержка открытых LLM (DeepSeek / Ollama)</p></div>
+      <div class="card accent-cyan"><div class="big-num cyan">20 025+</div><p>Строк оригинального Python, тестов, Ansible &amp; IaC (100% свой стек)</p></div>
+      <div class="card accent-green"><div class="big-num">-96..-98%</div><p>Экономия контекста LLM (1 102–2 372 vs 60 000 токенов)</p></div>
+      <div class="card accent-green"><div class="big-num">4 эшелона</div><p>Zero-Trust защита: ОС <code>sentinel-ro</code>, K8s RBAC, Policy Gate, Redactor</p></div>
+      <div class="card accent-amber"><div class="big-num cyan">299 MB</div><p>Лёгкий Docker-образ с <code>opencode/deepseek-v4.1-flash-free</code> ($0)</p></div>
     </div>
   </div>
   <div class="footer"><span>SentinelOps Technical Deck</span><span>2026</span></div>
@@ -283,12 +283,12 @@
         </ul>
       </div>
       <div class="card accent-green">
-        <h3>Фактические метрики живого прогона (DeepSeek)</h3>
+        <h3>Фактические метрики живого прогона на <code>sentinel-01</code> (DeepSeek)</h3>
         <ul>
-          <li>LLM: <code>opencode/deepseek-v4.1-flash-free</code> (стоимость инференса <code>$0</code>).</li>
-          <li>Вызовы MCP: <code>search_runbooks</code> (3 ms), <code>inspect_kubernetes</code> (122 ms — 6/6 нод Ready), <code>query_metrics</code> (56 ms — 55 таргетов).</li>
-          <li>Стартовый скоупинг: <strong>1 102 токена (-98% от 60 000)</strong>, уверенность <strong>82%</strong>, отсутствие ложных рекомендаций мутаций.</li>
-          <li>RBAC проверка: чтение <code>pods</code> → <strong>200 OK</strong>, чтение <code>secrets</code> → <strong>403 Forbidden</strong>.</li>
+          <li>LLM: <code>opencode/deepseek-v4.1-flash-free</code> (стоимость <code>$0</code>), контейнер <code>299 MB</code>.</li>
+          <li>Вызовы MCP: <code>inspect_kubernetes</code> (6/6 нод Ready), <code>get_active_alerts</code> (обнаружен живой алерт <code>CephHealthNotOK</code>), <code>query_metrics up == 0</code> (0 упавших таргетов).</li>
+          <li>Стартовый скоупинг: <strong>2 372 токена (-96% от 60 000, -57 628 tok)</strong>, уверенность <strong>80–82%</strong>, попытка мутации перехвачена <code>SecurityPolicyEngine</code>.</li>
+          <li>RBAC &amp; OS изоляция: чтение <code>pods</code> → <strong>200 OK</strong>, <code>secrets</code> → <strong>403 Forbidden</strong>; не-root <code>sentinel-ro</code> на 4 нодах.</li>
         </ul>
       </div>
     </div>
@@ -303,11 +303,11 @@
     <span class="page-num">08 / 09</span>
   </div>
   <div>
-    <h2>Встроенная Chaos-лаборатория и покрытие тестами (10/10 pytest)</h2>
+    <h2>Встроенная Chaos-лаборатория и покрытие тестами (237/237 pytest passed)</h2>
     <div class="grid-3" style="margin-bottom:20px;">
       <div class="card">
         <h3>Сценарий 1: OOM Leak</h3>
-        <p>Симуляция утечки RSS в <code>telemetry-ingestor.service</code> (96.3% RAM, OOM Kill) → диагностика за 3 MCP-вызова → HITL <code>systemctl restart</code> → верификация снижения памяти до 34.3%.</p>
+        <p>Симуляция утечки RSS в <code>telemetry-worker-01</code> (96.3% RAM, OOM Kill) → диагностика за 3 MCP-вызова → HITL <code>systemctl restart</code> → верификация снижения памяти до 34.3%.</p>
       </div>
       <div class="card">
         <h3>Сценарий 2: K8s CrashLoop / 503</h3>
@@ -319,8 +319,8 @@
       </div>
     </div>
     <div class="card accent-green">
-      <h3>Автотесты качества (pytest: 10 passed, 0 warnings)</h3>
-      <p>Автоматически верифицируются: блокировка опасных SSH-команд и инъекций, запрет чтения <code>Secret</code> в K8s, маскирование 5 типов секретов, сжатие лог-штормов, MCP JSON-RPC 2.0 и сквозной FastAPI/SSE + HITL цикл.</p>
+      <h3>Автотесты качества (pytest: 237 passed, 0 failed) &amp; 20 025+ LOC</h3>
+      <p>Верифицированы: блокировка SSH-инъекций и мутаций, запрет <code>Secret</code> в K8s, маскирование 6 классов секретов, FSTEC-239 матрица, systemd PSI, Bareos/WAL DR, Vector/vmagent, Cilium BGP, CoreDNS, etcd quorum, OLS/Holt прогнозы и SSE/HITL конвейер.</p>
     </div>
   </div>
   <div class="footer"><span>Воспроизводимость и верификация</span><span>08</span></div>

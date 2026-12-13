@@ -1,0 +1,16 @@
+---
+galaxy_info:
+  role_name: sentinelops_server
+  author: SentinelOps Team
+  description: Deploys lightweight SentinelOps SRE AI Agent stack on dedicated control VM via Docker Compose.
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - bullseye
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+dependencies: []

@@ -1,0 +1,17 @@
+---
+- name: Reload systemd daemon
+  ansible.builtin.systemd:
+    daemon_reload: true
+  listen: Reload systemd and restart sentinelops
+
+- name: Restart sentinelops systemd unit
+  ansible.builtin.systemd:
+    name: sentinelops
+    state: restarted
+    enabled: true
+  listen: Reload systemd and restart sentinelops
+
+- name: Restart sentinelops compose stack
+  ansible.builtin.command:
+    cmd: docker compose -f {{ sentinelops_install_dir }}/docker-compose.yml up -d --remove-orphans
+  changed_when: true

@@ -1,78 +1,57 @@
-# SentinelOps — Автономная мультиагентная SRE-платформа расследования и верификации инцидентов
+# SentinelOps — Autonomous Multi-Agent SRE & Zero-Trust AIOps Platform
 
-**SentinelOps** — это on-premises мультиагентная AIOps-система для гибридной Linux- и Kubernetes-инфраструктуры (ВМ, systemd, Docker, Kubernetes, VictoriaMetrics, VictoriaLogs, Alertmanager, Zabbix), построенная по принципу **Zero-Trust Read-Only + Human-in-the-Loop (HITL)**.
-
-> Автор: **Раджабали Рахимов** (команда `SentinelOps`, конференция «Горизонты искусственного интеллекта»)
+**SentinelOps** is a lightweight, zero-trust, multi-agent SRE & DevOps diagnostics platform designed for hybrid enterprise infrastructures (**Kubernetes**, **Linux / Astra Linux SE / RED OS / Alt Linux**, **VictoriaMetrics / VictoriaLogs / Prometheus / Zabbix**, **Proxmox / Ceph / Bareos**, and **Russian/isolated enterprise networks**).
 
 ---
 
-## Зачем нужен SentinelOps (и чем он лучше аналогов)
+## Key Capabilities & Innovations
 
-| Критерий | K8sGPT | HolmesGPT / Cloud SRE Agents | **SentinelOps** |
-|---|---|---|---|
-| **Область работы** | Только манифесты K8s | Преимущественно K8s + западные облака | **Гибрид: Linux-хосты (ВМ/systemd/Docker) + Kubernetes + Observability** |
-| **Расход контекста LLM** | Средний | До ~60 000 токенов при старте всех тулсетов | **~2 000–3 000 токенов (-95%)** за счёт доменного планировщика и сжатия логов |
-| **Защита от мутаций** | Нет / ручная | Требует внешних патчей | **4 эшелона Zero-Trust из коробки** (`sentinel-ro`, sudoers whitelist, POSIX ACL `rX`, Policy Gate + Redactor) |
-| **Устранение сбоев** | Только совет в тексте | Опасно без явного HITL | **HITL-подтверждение в Web UI и Telegram Bot** + авто-верификация восстановления |
-| **Работа в закрытом контуре** | Зависит от API | Завязан на внешние конфиги | **Pluggable LLM Router:** Ollama / vLLM / LiteLLM / OpenCode DeepSeek / Replay-режим |
-
----
-
-## Архитектура мультиагентного конвейера
-
-```mermaid
-flowchart LR
-    IN["Alertmanager / Zabbix / SRE UI"] --> P["1. TriagePlanner<br/>(классификация домена,<br/>скоупинг MCP -95% токенов)"]
-    P --> I["2. InvestigatorAgent<br/>(ReAct цикл гипотез<br/>и вызовов MCP)"]
-    I <--> G["3. GuardrailAgent + Redactor<br/>(Read-Only Policy Gate,<br/>маскирование секретов)"]
-    G <--> MCP["MCP JSON-RPC 2.0 Gateway<br/>(VictoriaMetrics, VictoriaLogs,<br/>K8s RO, SSH sentinel-ro, Runbooks)"]
-    G -->|Если нужна мутация| HITL["HITL Gate<br/>(Web UI + Telegram Inline Buttons)"]
-    HITL -->|Approve| V["4. VerifierAgent<br/>(Пост-проверка метрик/логов,<br/>Confidence %, MTTR, RCA)"]
-```
-
-### Четыре эшелона безопасности (Zero-Trust)
-1. **Уровень ОС (`deploy/ansible/roles/sentinel_ro`):** выделенный непривилегированный пользователь `sentinel-ro` без `wheel`/`docker`, доступ только по выделенному SSH-ключу (без пароля и без root-ключа).
-2. **Ограниченный `NOPASSWD sudo` и POSIX ACL:** разрешены только абсолютные пути read-only диагностики (`journalctl`, `dmesg`, `ss`, `systemctl status`), плюс `setfacl rX` на журналы.
-3. **Программный Policy Gate & Secret Redactor:** блокировка любых опасных команд/инъекций и автоматическое маскирование паролей, Bearer-токенов, API-ключей и приватных ключей **до отправки в LLM**.
-4. **Human-in-the-Loop (Web UI + Telegram):** ни одна мутирующая команда не выполняется без явного нажатия **«Подтвердить»** инженером, после чего `VerifierAgent` автоматически подтверждает восстановление сервиса.
+1. **Four-Agent Architecture (`Planner` → `Investigator` → `Verifier` → `HITL Remediator`)**:
+   - **Token Compression (`-95%` to `-98%`)**: Instead of dumping massive raw cluster YAML/metrics into LLM context, `ContextBudgetManager` routes investigations through **domain-scoped MCP JSON-RPC 2.0 tools**.
+   - **Anti-Hallucination Grounding**: `VerifierAgent` cross-checks every root-cause claim against real observed tool calls and evidence hashes before reporting confidence.
+2. **Zero-Trust Security by Design (FSTEC-239 & CIS Aligned)**:
+   - Runs as dedicated unprivileged **`sentinel-ro`** OS accounts (`sudoers` strictly whitelisted to read-only diagnostic binaries, no root SSH, no interactive shells).
+   - Kubernetes **`sentinel-ro` ClusterRole** explicitly omits `secrets`, `pods/exec`, and write verbs.
+   - Dual-pass **`SecretRedactor`** strips Bearer JWTs, PEM private keys, Telegram tokens, cloud keys (`AWS_SECRET_ACCESS_KEY`), and DB DSNs before any prompt leaves the host.
+3. **Human-in-the-Loop (HITL) Safety + Resilient Telegram Bot**:
+   - Remediation proposals never auto-execute. Operators approve or reject cryptographically bound action IDs via Web Console or interactive **Telegram Inline Buttons** (supports direct IP SNI bypass `SENTINEL_TELEGRAM_CONNECT_IP` for restricted ISP networks).
+4. **Deep Full-Stack Diagnostic Modules**:
+   - **Systemd & Cgroup v2 PSI**: `systemd_deep_units.py` (stall averages, OOM kills, restart loops, `systemd-analyze security` posture).
+   - **Kubernetes Gateway API / Ingress / Cilium BGP / CoreDNS / etcd**: `k8s_gateway_and_istio.py`, `etcd_controlplane_analyzer.py`.
+   - **Observability Pipeline Triage**: `vector_pipeline_analyzer.py` (Vector VRL drops, TSDB cardinality explosions, `vmagent` remote-write backpressure, log storm clustering).
+   - **Storage, Backups & Databases**: `proxmox_ceph_deep.py`, `bareos_catalog_parser.py`, `database_deadlock_analyzer.py`, `kafka_opensearch_deep.py`.
+   - **Mathematical SRE Analytics**: Multi-window Google SRE SLO burn rates (`14.4x`/`6x`/`3x`/`1x`), binomial N+K composite SLA (`sla_tracker.py`), OLS/Holt capacity exhaustion forecasting (`capacity_forecast_engine.py`), and Bayesian L1–L6 causal fault correlation (`incident_correlation_matrix.py`).
+5. **Lightweight Containerized Runtime (`~512 MiB` RAM)**:
+   - Built on `python:3.12-slim` + SQLite WAL + FastAPI SSE streaming with native `opencode/deepseek-v4.1-flash-free` CLI support or deterministic offline execution.
 
 ---
 
-## Быстрый старт (Локально или в Docker)
+## Repository Layout
 
-### Вариант 1: Локальный запуск (Chaos Lab + Web Console)
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
+- `sentinelops/agents/` — Planner, Investigator, Verifier, Orchestrator
+- `sentinelops/analytics/` — EWMA/Z-score anomalies, SLO burn rates, causal L1–L6 correlation, OLS/Holt capacity forecasting
+- `sentinelops/api/` — FastAPI app, SSE investigation stream, `/api/v2/*` diagnostic endpoints, dark-mode Web Console UI
+- `sentinelops/connectors/` — VictoriaMetrics, VictoriaLogs, Zabbix, Proxmox, Kubernetes Gateway/BGP, Linux sysfs parsers
+- `sentinelops/diagnostics/` — Deep analyzers (Systemd PSI, Bareos DR, Vector pipeline, Kafka/OpenSearch, Ceph/ZFS, etcd, Nginx/Envoy L7, DB locks)
+- `sentinelops/integrations/` — Resilient Telegram HITL Bot, Nextcloud Talk, Alertmanager/Grafana/Zabbix webhook normalizers, On-Call Router
+- `sentinelops/mcp/` — JSON-RPC 2.0 protocol & 20+ domain-scoped read-only diagnostic tools
+- `sentinelops/security/` — Zero-Trust command policy, PII redactor, FSTEC-239 compliance matrix, sudoers linter, secret hygiene scanner
+- `deploy/` — OpenTofu VM provisioning, idempotent Ansible roles (`sentinel_ro`, `sentinelops_server`), Helm Chart, Kustomize overlays, Grafana dashboards & vmalert rules
+- `docs/` — ADRs, STRIDE Threat Model, Presentation (`SentinelOps_Presentation.html`), 15 operational Runbooks (`RB-01`..`RB-15`)
 
-cp .env.example .env
-# По умолчанию включён SENTINEL_LLM_PROVIDER=opencode (либо установите replay / openai_compat)
-uvicorn sentinelops.api.app:app --host 127.0.0.1 --port 8088
-```
-Откройте в браузере: `http://127.0.0.1:8088` и нажмите любую кнопку **⚡ Chaos** (`OOM Leak`, `K8s 503`, `Disk 97%`) для живой демонстрации работы всех 4 агентов.
+---
 
-### Вариант 2: Docker Compose
+## Quick Start (Docker Compose)
+
 ```bash
 cp .env.example .env
 docker compose up -d --build
+curl -fsS http://127.0.0.1:8088/api/health
 ```
 
-### Вариант 3: Подключение боевого/лабораторного Linux и Kubernetes контура
-1. Провижининг ограниченного пользователя `sentinel-ro` через Ansible:
-   ```bash
-   ansible-playbook deploy/ansible/provision_sentinel_ro.yml -i inventory.ini \
-     -e "sentinel_ro_ssh_public_key='$(cat ~/.ssh/sentinel_ro_ed25519.pub)'"
-   ```
-2. Установка Read-Only RBAC в Kubernetes (без доступа к `Secret`):
-   ```bash
-   kubectl apply -f deploy/k8s/sentinel-ro-rbac.yaml
-   ```
+Run full automated verification locally:
 
----
-
-## Тестирование
 ```bash
-pytest -v
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+.venv/bin/pytest -q
 ```
-Проверяются: политика блокировки мутаций (`ssh` и `kubectl`), маскирование секретов, сжатие логов и экономия токенов, сквозной 4-агентный цикл + HITL-восстановление, MCP JSON-RPC 2.0 и FastAPI/SSE эндпоинты.

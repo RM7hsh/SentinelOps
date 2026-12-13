@@ -1,0 +1,20 @@
+---
+sentinelops_install_dir: /opt/sentinelops
+sentinelops_secrets_dir: /opt/sentinelops/secrets
+sentinelops_data_dir: /opt/sentinelops/data
+sentinelops_user: user
+sentinelops_group: user
+sentinelops_port: 8088
+sentinelops_llm_provider: opencode
+sentinelops_llm_model: opencode/deepseek-v4.1-flash-free
+sentinelops_read_only_strict: true
+sentinelops_telegram_connect_ip: "149.154.167.220"
+sentinelops_opencode_host_bin: /usr/local/lib/node_modules/opencode-ai/bin/opencode.exe
+sentinelops_vm_url: "http://192.168.77.239:8428"
+sentinelops_vlogs_url: "http://192.168.77.239:9428"
+sentinelops_alertmanager_url: "http://192.168.77.239:9093"
+sentinelops_k8s_api_url: "https://192.168.77.232:6443"
+sentinelops_ssh_user: sentinel-ro
+sentinelops_image_name: sentinelops:latest
+sentinelops_memory_limit: 512m
+sentinelops_cpu_limit: "1.0"

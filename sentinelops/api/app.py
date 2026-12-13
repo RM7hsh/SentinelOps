@@ -12,15 +12,28 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from sentinelops.analytics.anomaly import AnomalyDetector
+from sentinelops.analytics.benchmarks import run_full_benchmark
+from sentinelops.analytics.correlator import AlertStormCorrelator, TopologyGraph
+from sentinelops.analytics.slo import SLOBurnRateCalculator
 from sentinelops.agents.orchestrator import SentinelOrchestrator
 from sentinelops.chaos.lab_simulator import SCENARIOS, ChaosLabState
 from sentinelops.config import Settings
 from sentinelops.db import Database
+from sentinelops.integrations.nextcloud_talk import NextcloudTalkNotifier
 from sentinelops.integrations.telegram_bot import TelegramHITLBot
-from sentinelops.mcp.tools import build_mcp_registry
+from sentinelops.integrations.webhooks import (
+    normalize_alertmanager_payload,
+    normalize_grafana_payload,
+    normalize_zabbix_payload,
+)
+from sentinelops.mcp.tools import BUILTIN_RUNBOOKS, build_mcp_registry
+from sentinelops.api.diagnostics_router import build_diagnostics_router
+from sentinelops.security.audit_report import SecurityPostureReporter
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -64,14 +77,38 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     db = Database(cfg.db_path)
     chaos = ChaosLabState()
     registry = build_mcp_registry(cfg, db, chaos)
-    tg_bot = TelegramHITLBot(cfg.telegram_bot_token, cfg.telegram_chat_id)
+    tg_bot = TelegramHITLBot(
+        cfg.telegram_bot_token,
+        cfg.telegram_chat_id,
+        api_base=cfg.telegram_api_base,
+        proxy_url=cfg.telegram_proxy,
+        connect_ip=cfg.telegram_connect_ip,
+    )
+    nc_talk = NextcloudTalkNotifier(cfg.nextcloud_talk_webhook)
+    topology = TopologyGraph()
+    correlator = AlertStormCorrelator(topology)
     orchestrator = SentinelOrchestrator(cfg, db, chaos, registry, notifier=tg_bot)
+
+    def _tg_command_handler(cmd_text: str, _chat_id: str) -> str:
+        low = cmd_text.strip()
+        if low.startswith("/health"):
+            return f"🛡️ *SentinelOps Health*\n`{json.dumps(cfg.as_safe_summary(), ensure_ascii=False)}`"
+        if low.startswith("/alerts"):
+            al = registry.call_tool("get_active_alerts", {}, actor="TelegramBot")
+            return f"📡 *Активные алерты:*\n`{json.dumps(al['data'], ensure_ascii=False)[:1800]}`"
+        if low.startswith("/investigate "):
+            title = low[len("/investigate ") :].strip()
+            inc = db.create_incident(title=title, source="telegram")
+            out = orchestrator.run_investigation(inc["id"])
+            return f"🔍 *RCA ({int(out['confidence']*100)}%):*\n{out.get('rca_markdown', '')[:1800]}"
+        return "Доступные команды: `/health`, `/alerts`, `/investigate <описание>`"
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         if tg_bot.enabled:
             tg_bot.start_polling(
-                lambda appr_id, ok, actor: orchestrator.process_approval(appr_id, ok, decided_by=actor)
+                lambda appr_id, ok, actor: orchestrator.process_approval(appr_id, ok, decided_by=actor),
+                command_handler=_tg_command_handler,
             )
         try:
             yield
@@ -79,6 +116,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             tg_bot.stop()
 
     app = FastAPI(title="SentinelOps Multi-Agent SRE Platform", version="1.0.0", lifespan=lifespan)
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.state.settings = cfg
     app.state.db = db
     app.state.chaos = chaos
@@ -204,27 +242,105 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     @app.post("/api/webhooks/alertmanager")
     async def alertmanager_webhook(request: Request) -> Dict[str, Any]:
         payload = await request.json()
-        alerts: List[Dict[str, Any]] = payload.get("alerts") or []
+        normalized = normalize_alertmanager_payload(payload)
         created: List[str] = []
-        for al in alerts[:5]:
-            if al.get("status") == "resolved":
-                continue
-            labels = al.get("labels") or {}
-            ann = al.get("annotations") or {}
-            title = labels.get("alertname", "Alertmanager Firing Alert")
-            host = labels.get("instance") or labels.get("node") or labels.get("pod") or ""
-            severity = labels.get("severity", "high")
-            desc = ann.get("summary") or ann.get("description") or json.dumps(labels, ensure_ascii=False)
+        for al in normalized[:5]:
             inc = db.create_incident(
-                title=title,
-                description=desc,
-                target_host=host,
-                severity=severity,
-                source="alertmanager",
+                title=al.title,
+                description=al.description,
+                target_host=al.target_host,
+                severity=al.severity,
+                source=al.source,
             )
+            out = orchestrator.run_investigation(inc["id"])
+            if nc_talk.enabled:
+                nc_talk.send_alert_summary(out, out.get("rca_markdown", "")[:400], float(out.get("confidence", 0.8)))
+            created.append(inc["id"])
+        return {"ingested": len(created), "incident_ids": created}
+
+    @app.post("/api/webhooks/zabbix")
+    async def zabbix_webhook(request: Request) -> Dict[str, Any]:
+        payload = await request.json()
+        normalized = normalize_zabbix_payload(payload)
+        created: List[str] = []
+        for al in normalized[:5]:
+            inc = db.create_incident(al.title, al.description, target_host=al.target_host, severity=al.severity, source="zabbix")
             orchestrator.run_investigation(inc["id"])
             created.append(inc["id"])
         return {"ingested": len(created), "incident_ids": created}
+
+    @app.post("/api/webhooks/grafana")
+    async def grafana_webhook(request: Request) -> Dict[str, Any]:
+        payload = await request.json()
+        normalized = normalize_grafana_payload(payload)
+        created: List[str] = []
+        for al in normalized[:5]:
+            inc = db.create_incident(al.title, al.description, target_host=al.target_host, severity=al.severity, source="grafana")
+            orchestrator.run_investigation(inc["id"])
+            created.append(inc["id"])
+        return {"ingested": len(created), "incident_ids": created}
+
+    @app.get("/api/topology")
+    def get_topology() -> Dict[str, Any]:
+        fault_hosts = set(chaos.active_faults.keys())
+        return {
+            "edges": [{"source": e.source, "target": e.target, "relation": e.relation} for e in topology.edges],
+            "mermaid": topology.to_mermaid(fault_hosts),
+            "active_fault_hosts": sorted(fault_hosts),
+        }
+
+    @app.post("/api/analytics/correlate")
+    async def correlate_endpoint(request: Request) -> Dict[str, Any]:
+        body = await request.json()
+        alerts = body.get("alerts") or []
+        clusters = correlator.correlate(alerts)
+        return {
+            "clusters": [
+                {
+                    "cluster_id": c.cluster_id,
+                    "root_candidate": c.root_candidate,
+                    "primary_host": c.primary_host,
+                    "blast_radius_score": c.blast_radius_score,
+                    "noise_reduction_pct": c.noise_reduction_pct,
+                    "alert_count": len(c.alerts),
+                }
+                for c in clusters
+            ]
+        }
+
+    @app.post("/api/analytics/slo")
+    async def slo_endpoint(request: Request) -> Dict[str, Any]:
+        body = await request.json()
+        rep = SLOBurnRateCalculator.evaluate(
+            service=str(body.get("service", "telemetry-api")),
+            error_rate_5m=float(body.get("error_rate_5m", 0.0)),
+            error_rate_1h=float(body.get("error_rate_1h", 0.0)),
+            slo_target=float(body.get("slo_target", 0.999)),
+        )
+        return SLOBurnRateCalculator.to_dict(rep)
+
+    @app.get("/metrics", response_class=PlainTextResponse)
+    def prometheus_metrics() -> PlainTextResponse:
+        incs = db.list_incidents(limit=500)
+        resolved = sum(1 for i in incs if i["status"] == "resolved")
+        awaiting = sum(1 for i in incs if i["status"] == "awaiting_approval")
+        saved_tok = sum(int(i.get("tokens_saved") or 0) for i in incs)
+        redacted = sum(int(i.get("secrets_redacted") or 0) for i in incs)
+        lines = [
+            "# HELP sentinelops_incidents_total Total incidents processed by status",
+            "# TYPE sentinelops_incidents_total gauge",
+            f'sentinelops_incidents_total{{status="resolved"}} {resolved}',
+            f'sentinelops_incidents_total{{status="awaiting_approval"}} {awaiting}',
+            f'sentinelops_incidents_total{{status="all"}} {len(incs)}',
+            "# HELP sentinelops_tokens_saved_total Cumulative LLM prompt tokens saved via domain scoping",
+            "# TYPE sentinelops_tokens_saved_total counter",
+            f"sentinelops_tokens_saved_total {saved_tok}",
+            "# HELP sentinelops_secrets_redacted_total Total secrets scrubbed prior to LLM context",
+            "# TYPE sentinelops_secrets_redacted_total counter",
+            f"sentinelops_secrets_redacted_total {redacted}",
+            f"sentinelops_active_chaos_faults {len(chaos.active_faults)}",
+        ]
+        return PlainTextResponse("\n".join(lines) + "\n")
 
     @app.post("/api/telemetry/promql")
     def run_promql(req: TelemetryQueryRequest) -> Dict[str, Any]:
@@ -242,6 +358,34 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             actor="WebConsole",
         )
 
+    @app.get("/api/runbooks")
+    def list_runbooks() -> Dict[str, Any]:
+        return {"runbooks": [{"id": k, **v} for k, v in BUILTIN_RUNBOOKS.items()]}
+
+    @app.get("/api/security/posture")
+    def security_posture() -> Dict[str, Any]:
+        return SecurityPostureReporter.build_posture_report(
+            ssh_hardened=bool(cfg.ssh_key_path),
+            k8s_rbac_scoped=bool(cfg.k8s_token_file or cfg.kubeconfig),
+            read_only_strict=cfg.read_only_strict,
+        )
+
+    @app.post("/api/analytics/anomaly")
+    async def anomaly_endpoint(request: Request) -> Dict[str, Any]:
+        body = await request.json()
+        values = body.get("values") or [22.0, 22.5, 21.9, 23.1, 22.8, 95.2]
+        det = AnomalyDetector()
+        pts = [(float(i * 60), float(v)) for i, v in enumerate(values)]
+        res = det.detect_series(pts)
+        return {
+            "samples": len(res),
+            "points": [{"index": p.index, "value": p.value, "ewma": p.ewma, "z_score": p.z_score, "is_anomaly": p.is_anomaly, "severity": p.severity} for p in res],
+        }
+
+    @app.post("/api/benchmarks")
+    def benchmarks_endpoint() -> Dict[str, Any]:
+        return run_full_benchmark("/tmp/sentinel_web_bench.db")
+
     @app.get("/api/audit")
     def get_audit() -> Dict[str, Any]:
         return {"audit": db.list_audit(limit=80)}
@@ -251,6 +395,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         body = await request.json()
         res = registry.handle_jsonrpc(body)
         return res or {"ok": True}
+
+    app.include_router(build_diagnostics_router(cfg, db))
 
     return app
 

@@ -32,7 +32,7 @@ _RULES: Tuple[RedactionRule, ...] = (
     ),
     RedactionRule(
         "url_basic_auth",
-        re.compile(r"(https?://)([^:/\s]+):([^@/\s]+)@"),
+        re.compile(r"((?:https?|postgres(?:ql)?|mysql|redis|valkey|amqp|mongodb)://)([^:/\s]+):([^@/\s]+)@"),
         r"\1\2:[REDACTED:PASSWORD]@",
     ),
     RedactionRule(
@@ -41,9 +41,14 @@ _RULES: Tuple[RedactionRule, ...] = (
         "[REDACTED:API_KEY]",
     ),
     RedactionRule(
+        "aws_secret_access_key",
+        re.compile(r"(?im)(\b(?:AWS_SECRET_ACCESS_KEY|AZURE_CLIENT_SECRET)\s*[:=]\s*)(['\"]?)([A-Za-z0-9/+=_-]{16,})\2"),
+        r"\1\2[REDACTED:SECRET]\2",
+    ),
+    RedactionRule(
         "kv_secret",
         re.compile(
-            r"(?im)(\b(?:password|passwd|pwd|secret|token|api_key|apikey|access_key|private_key|zabbix_token|netbox_token)\b\s*[:=]\s*)(['\"]?)([^\s'\"\n;]{4,})\2"
+            r"(?im)(\b(?:password|passwd|pwd|secret|token|api_key|apikey|access_key|private_key|zabbix_token|netbox_token)\b\s*[:=]\s*)(['\"]?)(?!\[REDACTED|self\.|str\(|bool\(|os\.|args\.|settings\.|Path\(|\(|f\"|\"\"|\'\')([^\s'\"\n;]{6,})\2"
         ),
         r"\1\2[REDACTED:SECRET]\2",
     ),

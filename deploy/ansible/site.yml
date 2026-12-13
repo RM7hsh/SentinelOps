@@ -1,0 +1,12 @@
+---
+- name: Deploy SentinelOps Zero-Trust SRE Platform & Target Provisioning
+  hosts: sentinel_servers
+  become: true
+  roles:
+    - role: sentinelops_server
+
+- name: Provision sentinel-ro Least-Privilege Diagnostics on Target Nodes
+  hosts: monitored_targets
+  become: true
+  roles:
+    - role: sentinel_ro

@@ -1,0 +1,12 @@
+# Override for remote VM sentinel-01 (192.168.77.248) with read-only secrets and host opencode CLI
+services:
+  sentinelops:
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: "1.0"
+    volumes:
+      - sentinel_data:/app/data
+      - /opt/sentinelops/secrets:/app/secrets:ro
+      - /usr/local/lib/node_modules/opencode-ai/bin/opencode.exe:/usr/local/bin/opencode:ro

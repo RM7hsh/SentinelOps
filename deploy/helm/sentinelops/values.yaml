@@ -1,0 +1,39 @@
+replicaCount: 1
+
+image:
+  repository: sentinelops
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8088
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 384Mi
+
+config:
+  llmProvider: "openai_compat"
+  llmModel: "Qwen3.8-27B-FP8"
+  llmBaseUrl: "http://vllm.ai.svc.cluster.local:8000/v1"
+  contextTokenBudget: "4096"
+  vmUrl: "http://victoriametrics.monitoring.svc:8428"
+  vlogsUrl: "http://victorialogs.monitoring.svc:9428"
+  alertmanagerUrl: "http://alertmanager.monitoring.svc:9093"
+  readOnlyStrict: "true"
+
+persistence:
+  enabled: true
+  size: 5Gi
+
+serviceMonitor:
+  enabled: true
+  interval: 30s
+
+networkPolicy:
+  enabled: true

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shlex
 import socket
+import ssl
 import subprocess
 import time
 from pathlib import Path
@@ -12,8 +13,13 @@ from typing import Any, Dict, List
 
 import httpx
 
+from sentinelops.analytics.anomaly import AnomalyDetector
+from sentinelops.analytics.correlator import AlertStormCorrelator
+from sentinelops.analytics.slo import SLOBurnRateCalculator
 from sentinelops.chaos.lab_simulator import ChaosLabState
 from sentinelops.config import Settings
+from sentinelops.connectors.extra import NetBoxConnector, RunbookSearchEngine, TempoConnector
+from sentinelops.connectors.zabbix import ZabbixConnector
 from sentinelops.db import Database
 from sentinelops.mcp.protocol import MCPRegistry, MCPTool
 from sentinelops.security.policy import SecurityPolicyEngine
@@ -56,6 +62,60 @@ BUILTIN_RUNBOOKS: Dict[str, Dict[str, Any]] = {
             "1. Use dedicated unprivileged user `sentinel-ro` with key-only SSH (never root).",
             "2. Restrict sudoers to absolute diagnostic binary paths (`NOPASSWD`).",
             "3. Enforce POSIX ACL `rX` on log/config directories without write permissions.",
+        ],
+    },
+    "RB-05-MYSQL-LOCKS": {
+        "title": "MySQL InnoDB Lock Contention & Pool Exhaustion",
+        "keywords": ["mysql", "innodb", "lock", "connections", "1205", "db-shard"],
+        "steps": [
+            "1. Query `mysql_global_status_threads_connected` and `innodb_row_lock_waits`.",
+            "2. Check VictoriaLogs for `ERROR 1205` or `Too many connections`.",
+            "3. Propose HITL pool drain or service restart; verify active threads normalize.",
+        ],
+    },
+    "RB-06-CILIUM-DROP": {
+        "title": "Cilium eBPF Policy Drop & Hubble L3/L4/L7 Triage",
+        "keywords": ["cilium", "hubble", "ebpf", "drop", "networkpolicy", "5432"],
+        "steps": [
+            "1. Inspect `cilium_drop_count_total` and Hubble drop logs.",
+            "2. Verify Kubernetes NetworkPolicies / CiliumNetworkPolicy selectors.",
+            "3. Confirm TCP reachability and HTTP 503 recovery after policy/pod rollout.",
+        ],
+    },
+    "RB-07-COREDNS": {
+        "title": "CoreDNS SERVFAIL & Upstream DNS Latency",
+        "keywords": ["coredns", "dns", "nxdomain", "servfail", "udp", "53"],
+        "steps": [
+            "1. Query `coredns_dns_responses_servfail_total` and p99 latency.",
+            "2. Inspect CoreDNS logs for upstream i/o timeout.",
+            "3. Verify port 53 UDP/TCP socket and restart `coredns.service` via HITL if hung.",
+        ],
+    },
+    "RB-08-ASTRA-PARSEC": {
+        "title": "Astra Linux SE (Parsec MAC) & ALD Pro Diagnostics",
+        "keywords": ["astra", "parsec", "ald", "mac", "pdp", "мандат", "fstec"],
+        "steps": [
+            "1. Verify Parsec integrity levels (`pdp-flbl`) and audit logs without disabling MAC.",
+            "2. Check Kerberos/SSSD ticket cache and ALD Pro domain bind.",
+            "3. Ensure `sentinel-ro` runs at minimum integrity level with read-only ACL.",
+        ],
+    },
+    "RB-09-REDOS-SELINUX": {
+        "title": "RED OS / Rocky Linux SELinux AVC Denial Triage",
+        "keywords": ["redos", "ред ос", "selinux", "avc", "rocky", "auditd"],
+        "steps": [
+            "1. Inspect `journalctl` / `dmesg` for `avc: denied` messages (never `setenforce 0`).",
+            "2. Verify file contexts (`ls -Z`) and boolean flags.",
+            "3. Propose minimal `restorecon` or policy module fix via HITL.",
+        ],
+    },
+    "RB-10-CEPH-OSD": {
+        "title": "Rook-Ceph Degraded PGs & High I/O Wait D-State Triage",
+        "keywords": ["ceph", "osd", "pg", "iowait", "d-state", "rook", "rbd"],
+        "steps": [
+            "1. Check `vmstat` / `iowait` and kernel blocked task traces.",
+            "2. Inspect `rook-ceph` pods and Ceph cluster health.",
+            "3. Verify OSD writeback queue recovery without risking quorum loss.",
         ],
     },
 }
@@ -281,7 +341,11 @@ def build_mcp_registry(settings: Settings, db: Database, chaos: ChaosLabState) -
         if settings.k8s_api_url and settings.k8s_token_file and Path(settings.k8s_token_file).is_file():
             try:
                 token = Path(settings.k8s_token_file).read_text(encoding="utf-8").strip()
-                verify_arg: Any = settings.k8s_ca_file if settings.k8s_ca_file and Path(settings.k8s_ca_file).is_file() else False
+                verify_arg: Any = (
+                    ssl.create_default_context(cafile=settings.k8s_ca_file)
+                    if settings.k8s_ca_file and Path(settings.k8s_ca_file).is_file()
+                    else False
+                )
                 verb = arg_list[0].lower()
                 resource = arg_list[1].lower() if len(arg_list) > 1 else "pods"
                 ns = None
@@ -342,15 +406,73 @@ def build_mcp_registry(settings: Settings, db: Database, chaos: ChaosLabState) -
         except Exception as exc:
             return {"ok": False, "error": f"kubectl failed: {exc}"}
 
+    runbook_engine = RunbookSearchEngine([{"id": k, **v} for k, v in BUILTIN_RUNBOOKS.items()])
+    zabbix_conn = ZabbixConnector(settings.zabbix_url, settings.zabbix_token)
+    netbox_conn = NetBoxConnector(settings.netbox_url, settings.netbox_token)
+    tempo_conn = TempoConnector(settings.tempo_url)
+    storm_correlator = AlertStormCorrelator()
+    anomaly_detector = AnomalyDetector()
+
     def search_runbooks(args: Dict[str, Any]) -> Dict[str, Any]:
-        query = str(args.get("query", "")).lower()
-        matches = []
-        for rb_id, rb in BUILTIN_RUNBOOKS.items():
-            score = sum(1 for kw in rb["keywords"] if kw in query)
-            if score > 0 or not query:
-                matches.append({"id": rb_id, "score": score, **rb})
-        matches.sort(key=lambda x: x["score"], reverse=True)
-        return {"ok": True, "matches": matches[:3]}
+        query = str(args.get("query", ""))
+        matches = runbook_engine.search(query, top_k=3)
+        return {"ok": True, "matches": matches}
+
+    def query_zabbix_problems(args: Dict[str, Any]) -> Dict[str, Any]:
+        if not zabbix_conn.configured:
+            return {"ok": True, "source": "zabbix-not-configured", "problems": []}
+        return zabbix_conn.get_active_problems(
+            min_severity=int(args.get("min_severity", 2)),
+            limit=int(args.get("limit", 15)),
+        )
+
+    def lookup_netbox(args: Dict[str, Any]) -> Dict[str, Any]:
+        if not netbox_conn.configured:
+            return {"ok": True, "source": "netbox-not-configured", "devices": [], "ip_addresses": []}
+        return netbox_conn.lookup(str(args.get("query", "")))
+
+    def search_traces(args: Dict[str, Any]) -> Dict[str, Any]:
+        if not tempo_conn.configured:
+            return {"ok": True, "source": "tempo-not-configured", "traces": []}
+        return tempo_conn.search_traces(
+            service_name=str(args.get("service", "")),
+            min_duration_ms=int(args.get("min_duration_ms", 200)),
+            limit=int(args.get("limit", 10)),
+        )
+
+    def correlate_alerts_tool(args: Dict[str, Any]) -> Dict[str, Any]:
+        raw_alerts = args.get("alerts") or get_active_alerts({}).get("alerts", [])
+        clusters = storm_correlator.correlate(raw_alerts)
+        return {
+            "ok": True,
+            "clusters": [
+                {
+                    "cluster_id": c.cluster_id,
+                    "root_candidate": c.root_candidate,
+                    "primary_host": c.primary_host,
+                    "blast_radius_score": c.blast_radius_score,
+                    "noise_reduction_pct": c.noise_reduction_pct,
+                    "alert_count": len(c.alerts),
+                }
+                for c in clusters
+            ],
+        }
+
+    def detect_anomalies_tool(args: Dict[str, Any]) -> Dict[str, Any]:
+        values = args.get("values") or [22.0, 23.1, 21.8, 22.9, 23.4, 24.0, 94.5]
+        pts = [(float(i * 60), float(v)) for i, v in enumerate(values)]
+        res = anomaly_detector.detect_series(pts)
+        flagged = [{"index": p.index, "value": p.value, "z_score": p.z_score, "severity": p.severity} for p in res if p.is_anomaly]
+        return {"ok": True, "samples": len(pts), "anomalies": flagged}
+
+    def evaluate_slo_tool(args: Dict[str, Any]) -> Dict[str, Any]:
+        rep = SLOBurnRateCalculator.evaluate(
+            service=str(args.get("service", "telemetry-api")),
+            error_rate_5m=float(args.get("error_rate_5m", 0.02)),
+            error_rate_1h=float(args.get("error_rate_1h", 0.015)),
+            slo_target=float(args.get("slo_target", 0.999)),
+        )
+        return {"ok": True, **SLOBurnRateCalculator.to_dict(rep)}
 
     registry.register(
         MCPTool(
@@ -430,9 +552,66 @@ def build_mcp_registry(settings: Settings, db: Database, chaos: ChaosLabState) -
         MCPTool(
             name="search_runbooks",
             domain="runbooks",
-            description="Find matching SRE operational runbooks by incident keywords.",
+            description="Find matching SRE operational runbooks via TF-IDF similarity.",
             input_schema={"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
             handler=search_runbooks,
         )
     )
+    registry.register(
+        MCPTool(
+            name="query_zabbix_problems",
+            domain="observability",
+            description="Fetch active Zabbix 6.4/7.0 trigger problems.",
+            input_schema={"type": "object", "properties": {"min_severity": {"type": "integer"}, "limit": {"type": "integer"}}},
+            handler=query_zabbix_problems,
+        )
+    )
+    registry.register(
+        MCPTool(
+            name="lookup_netbox",
+            domain="linux_host",
+            description="Lookup device role, site, and IPAM metadata in NetBox.",
+            input_schema={"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+            handler=lookup_netbox,
+        )
+    )
+    registry.register(
+        MCPTool(
+            name="search_traces",
+            domain="observability",
+            description="Search slow or failed OpenTelemetry traces in Grafana Tempo.",
+            input_schema={"type": "object", "properties": {"service": {"type": "string"}, "min_duration_ms": {"type": "integer"}}},
+            handler=search_traces,
+        )
+    )
+    registry.register(
+        MCPTool(
+            name="correlate_alerts",
+            domain="observability",
+            description="Group cascading alerts into topological root-cause clusters and calculate blast radius.",
+            input_schema={"type": "object", "properties": {"alerts": {"type": "array"}}},
+            handler=correlate_alerts_tool,
+        )
+    )
+    registry.register(
+        MCPTool(
+            name="detect_anomalies",
+            domain="observability",
+            description="Run EWMA + Z-score + MAD anomaly detection on numeric metric series.",
+            input_schema={"type": "object", "properties": {"values": {"type": "array", "items": {"type": "number"}}}},
+            handler=detect_anomalies_tool,
+        )
+    )
+    registry.register(
+        MCPTool(
+            name="evaluate_slo",
+            domain="observability",
+            description="Evaluate multi-window SLO error budget burn rate.",
+            input_schema={"type": "object", "properties": {"service": {"type": "string"}, "error_rate_5m": {"type": "number"}, "error_rate_1h": {"type": "number"}}},
+            handler=evaluate_slo_tool,
+        )
+    )
+    from sentinelops.mcp.extended_tools import register_extended_tools
+
+    register_extended_tools(registry, settings)
     return registry

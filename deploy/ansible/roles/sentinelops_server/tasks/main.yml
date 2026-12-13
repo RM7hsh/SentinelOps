@@ -1,0 +1,91 @@
+---
+- name: Load OS-specific packages and variables
+  ansible.builtin.include_vars:
+    file: "{{ item }}"
+  with_first_found:
+    - files:
+        - "vars/{{ ansible_distribution }}.yml"
+        - "vars/{{ ansible_os_family }}.yml"
+        - "defaults/main.yml"
+
+- name: Install prerequisite Docker & CLI packages on target control node
+  ansible.builtin.package:
+    name:
+      - docker.io
+      - docker-compose-v2
+      - openssh-client
+      - curl
+      - ca-certificates
+    state: present
+
+- name: Ensure docker service is running and enabled
+  ansible.builtin.systemd:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Add deployment user to docker group
+  ansible.builtin.user:
+    name: "{{ sentinelops_user }}"
+    groups: docker
+    append: true
+
+- name: Create SentinelOps directories with strict permissions
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ sentinelops_user }}"
+    group: "{{ sentinelops_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ sentinelops_install_dir }}", mode: "0755" }
+    - { path: "{{ sentinelops_secrets_dir }}", mode: "0700" }
+    - { path: "{{ sentinelops_data_dir }}", mode: "0755" }
+
+- name: Render SentinelOps runtime environment configuration
+  ansible.builtin.template:
+    src: sentinelops.env.j2
+    dest: "{{ sentinelops_install_dir }}/.env"
+    owner: "{{ sentinelops_user }}"
+    group: "{{ sentinelops_group }}"
+    mode: "0600"
+  notify: Restart sentinelops compose stack
+
+- name: Render Docker Compose production manifest
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ sentinelops_install_dir }}/docker-compose.yml"
+    owner: "{{ sentinelops_user }}"
+    group: "{{ sentinelops_group }}"
+    mode: "0644"
+  notify: Restart sentinelops compose stack
+
+- name: Render SentinelOps systemd wrapper unit
+  ansible.builtin.template:
+    src: sentinelops.service.j2
+    dest: /etc/systemd/system/sentinelops.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd and restart sentinelops
+
+- name: Render VictoriaMetrics / Prometheus SLO burn-rate alert rules
+  ansible.builtin.template:
+    src: prometheus-alerts.yml.j2
+    dest: "{{ sentinelops_install_dir }}/sentinelops-alerts.yml"
+    owner: "{{ sentinelops_user }}"
+    group: "{{ sentinelops_group }}"
+    mode: "0644"
+
+- name: Flush handlers before health probe
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify SentinelOps HTTP health endpoint responds 200
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sentinelops_port }}/api/health"
+    method: GET
+    status_code: 200
+  register: sentinel_health
+  retries: 5
+  delay: 3
+  until: sentinel_health.status == 200

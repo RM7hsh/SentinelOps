@@ -1,0 +1,28 @@
+# Managed by Ansible sentinelops_server role - DO NOT EDIT MANUALLY
+services:
+  sentinelops:
+    image: {{ sentinelops_image_name }}
+    build:
+      context: {{ sentinelops_install_dir }}/src
+    container_name: sentinelops
+    restart: unless-stopped
+    ports:
+      - "{{ sentinelops_port }}:8088"
+    env_file:
+      - .env
+    extra_hosts:
+      - "api.telegram.org:{{ sentinelops_telegram_connect_ip }}"
+    deploy:
+      resources:
+        limits:
+          memory: {{ sentinelops_memory_limit }}
+          cpus: "{{ sentinelops_cpu_limit }}"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8088/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    volumes:
+      - {{ sentinelops_data_dir }}:/app/data
+      - {{ sentinelops_secrets_dir }}:/app/secrets:ro
+      - {{ sentinelops_opencode_host_bin }}:/usr/local/bin/opencode:ro

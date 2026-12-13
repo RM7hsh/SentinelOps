@@ -1,0 +1,24 @@
+groups:
+  - name: sentinelops_slo_alerts
+    rules:
+      - alert: SentinelOpsIncidentBacklogHigh
+        expr: sentinelops_incidents_total{status="awaiting_approval"} > 5
+        for: 10m
+        labels:
+          severity: warning
+          component: sentinelops
+        annotations:
+          summary: "SentinelOps HITL approval queue exceeds 5 pending incidents"
+          description: "{{ '{{ $value }}' }} remediation proposals waiting for operator review on {{ '{{ $labels.instance }}' }}."
+          runbook_url: "https://github.com/RM7hsh/SentinelOps/blob/main/docs/runbooks/RB-04-ZERO-TRUST-HOST.md"
+
+      - alert: SentinelOpsTokenScrubbingSpike
+        expr: rate(sentinelops_secrets_redacted_total[5m]) > 2
+        for: 5m
+        labels:
+          severity: info
+          component: sentinelops-security
+        annotations:
+          summary: "High rate of sensitive secret redaction events before LLM dispatch"
+          description: "SecretRedactor masked {{ '{{ $value }}' }} secrets/s prior to outbound reasoning."
+          runbook_url: "https://github.com/RM7hsh/SentinelOps/blob/main/docs/architecture/SECURITY_MODEL_FSTEC_ZERO_TRUST.md"

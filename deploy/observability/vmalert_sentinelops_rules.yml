@@ -1,0 +1,55 @@
+groups:
+  - name: sentinelops_recording_rules
+    interval: 30s
+    rules:
+      - record: job:http_requests_5xx:ratio5m
+        expr: |
+          sum by (job) (rate(http_requests_total{status=~"5.."}[5m]))
+          /
+          clamp_min(sum by (job) (rate(http_requests_total[5m])), 1e-6)
+
+      - record: job:http_requests_5xx:ratio1h
+        expr: |
+          sum by (job) (rate(http_requests_total{status=~"5.."}[1h]))
+          /
+          clamp_min(sum by (job) (rate(http_requests_total[1h])), 1e-6)
+
+  - name: sentinelops_slo_and_predictive_alerts
+    rules:
+      - alert: SentinelServiceErrorBudgetFastBurn
+        expr: |
+          job:http_requests_5xx:ratio1h > (14.4 * (1 - 0.999))
+          and
+          job:http_requests_5xx:ratio5m > (14.4 * (1 - 0.999))
+        for: 2m
+        labels:
+          severity: critical
+          tier: page
+        annotations:
+          summary: "Fast error budget burn (14.4x) on {{ $labels.job }}"
+          description: "Service {{ $labels.job }} is burning 30d error budget at 14.4x across 1h and 5m windows."
+          runbook_url: "https://github.com/RM7hsh/SentinelOps/blob/main/docs/runbooks/RB-02-K8S-CRASHLOOP.md"
+
+      - alert: SentinelDiskFillingUpFast
+        expr: |
+          predict_linear(node_filesystem_avail_bytes{mountpoint="/"}[4h], 86400) < 0
+          and
+          node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 0.2
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk on {{ $labels.instance }} projected to exhaust within 24h"
+          description: "Root volume on {{ $labels.instance }} has < 20% free and will fill within 24h at current slope."
+          runbook_url: "https://github.com/RM7hsh/SentinelOps/blob/main/docs/runbooks/RB-03-DISK-FULL.md"
+
+      - alert: SentinelMemorySaturationCritical
+        expr: |
+          (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) > 0.92
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Critical RAM saturation (>92%) on {{ $labels.instance }}"
+          description: "Node {{ $labels.instance }} memory usage is {{ $value | humanizePercentage }}; OOM risk."
+          runbook_url: "https://github.com/RM7hsh/SentinelOps/blob/main/docs/runbooks/RB-01-OOM.md"

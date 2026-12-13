@@ -1,0 +1,8 @@
+---
+sentinel_ro_log_groups:
+  - systemd-journal
+  - adm
+  - astra-admin
+sentinel_ro_sudo_bin_dir: /usr/bin
+sentinel_ro_parsec_enabled: true
+sentinel_ro_mac_note: "Run sentinel-ro at integrity level 0 (low) with read-only ACLs"

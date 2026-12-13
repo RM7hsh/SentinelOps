@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
@@ -139,10 +140,10 @@ class MultiLLMRouter:
             "Do not run local workspace tools and do not output prose outside JSON.\n\n"
             f"TASK:\n{user_prompt}"
         )
+        opencode_bin = shutil.which("opencode")
+        base_cmd = [opencode_bin] if opencode_bin else ["npx", "--yes", "opencode-ai"]
         cmd = [
-            "npx",
-            "--yes",
-            "opencode-ai",
+            *base_cmd,
             "run",
             "-m",
             self.settings.llm_model or "opencode/deepseek-v4.1-flash-free",
@@ -150,7 +151,7 @@ class MultiLLMRouter:
             "json",
             combined,
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec)
+        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout_sec)
         if proc.returncode != 0 and not proc.stdout.strip():
             raise RuntimeError(proc.stderr.strip() or f"exit code {proc.returncode}")
 

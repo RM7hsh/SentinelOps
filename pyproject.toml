@@ -21,6 +21,9 @@ dev = [
     "pytest>=8.0.0",
 ]
 
+[project.scripts]
+sentinelctl = "sentinelops.cli.main:main"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

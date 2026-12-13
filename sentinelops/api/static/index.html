@@ -5,373 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="color-scheme" content="dark" />
   <title>SentinelOps — Autonomous Multi-Agent SRE Console</title>
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg-base: #070b14;
-      --bg-panel: #0d1424;
-      --bg-card: #121c31;
-      --bg-card-hover: #17233d;
-      --border: #1e2d4a;
-      --border-strong: #2b416a;
-      --text-main: #e6edf7;
-      --text-muted: #8ca0bf;
-      --cyan: #00e5ff;
-      --cyan-dim: rgba(0, 229, 255, 0.12);
-      --emerald: #10b981;
-      --emerald-dim: rgba(16, 185, 129, 0.14);
-      --amber: #f59e0b;
-      --amber-dim: rgba(245, 158, 11, 0.14);
-      --rose: #f43f5e;
-      --rose-dim: rgba(244, 63, 94, 0.14);
-      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      scrollbar-color: #2b416a #070b14;
-    }
-
-    * { box-sizing: border-box; }
-    html, body {
-      margin: 0;
-      padding: 0;
-      height: 100%;
-      background: var(--bg-base);
-      color: var(--text-main);
-      font-family: var(--font-sans);
-      font-size: 14px;
-      line-height: 1.45;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-
-    /* Top Navigation Bar */
-    .topbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      padding: 10px 18px;
-      background: var(--bg-panel);
-      border-bottom: 1px solid var(--border);
-      flex-wrap: wrap;
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-weight: 700;
-      font-size: 16px;
-      letter-spacing: 0.3px;
-    }
-    .brand-badge {
-      font-size: 11px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: var(--cyan-dim);
-      color: var(--cyan);
-      border: 1px solid rgba(0, 229, 255, 0.3);
-    }
-    .probes {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      font-size: 12px;
-      color: var(--text-muted);
-    }
-    .dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: #475569;
-    }
-    .dot.up { background: var(--emerald); box-shadow: 0 0 8px var(--emerald); }
-    .dot.warn { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
-
-    .chaos-bar {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    button {
-      font: inherit;
-      cursor: pointer;
-      border-radius: 8px;
-      border: 1px solid var(--border-strong);
-      background: var(--bg-card);
-      color: var(--text-main);
-      padding: 6px 12px;
-      font-size: 12.5px;
-      font-weight: 500;
-      transition: background 0.15s ease, border-color 0.15s ease;
-    }
-    button:hover { background: var(--bg-card-hover); border-color: var(--cyan); }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
-    button.primary {
-      background: linear-gradient(135deg, #0284c7, #00b4d8);
-      border-color: transparent;
-      color: #fff;
-      font-weight: 600;
-    }
-    button.primary:hover { filter: brightness(1.08); }
-    button.chaos-btn {
-      background: var(--amber-dim);
-      border-color: rgba(245, 158, 11, 0.35);
-      color: #fcd34d;
-    }
-    button.chaos-btn:hover { background: rgba(245, 158, 11, 0.24); }
-    button.approve-btn {
-      background: var(--emerald);
-      border-color: transparent;
-      color: #032219;
-      font-weight: 700;
-    }
-    button.reject-btn {
-      background: var(--rose-dim);
-      border-color: rgba(244, 63, 94, 0.45);
-      color: #fda4af;
-    }
-
-    /* 3-Column Workspace */
-    .workspace {
-      display: grid;
-      grid-template-columns: 300px minmax(460px, 1fr) 360px;
-      flex: 1;
-      min-height: 0;
-      overflow: hidden;
-    }
-    @media (max-width: 1120px) {
-      .workspace { grid-template-columns: 1fr; height: auto; overflow: visible; }
-    }
-    .col {
-      display: flex;
-      flex-direction: column;
-      border-right: 1px solid var(--border);
-      overflow-y: auto;
-      padding: 14px;
-      gap: 14px;
-      background: var(--bg-base);
-    }
-    .col:last-child { border-right: none; }
-    .col-left, .col-right { background: var(--bg-panel); }
-
-    .section-title {
-      font-size: 11.5px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--text-muted);
-      margin: 0 0 8px 0;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-    }
-
-    .card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px;
-    }
-    input, textarea, select {
-      width: 100%;
-      background: var(--bg-base);
-      color: var(--text-main);
-      border: 1px solid var(--border-strong);
-      border-radius: 7px;
-      padding: 8px 10px;
-      font: inherit;
-      font-size: 13px;
-    }
-    input:focus, textarea:focus, select:focus {
-      outline: none;
-      border-color: var(--cyan);
-    }
-    .form-stack { display: flex; flex-direction: column; gap: 8px; }
-
-    /* Incident List */
-    .inc-item {
-      padding: 10px;
-      border-radius: 9px;
-      border: 1px solid var(--border);
-      background: var(--bg-card);
-      cursor: pointer;
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-    }
-    .inc-item:hover { background: var(--bg-card-hover); }
-    .inc-item.active {
-      border-color: var(--cyan);
-      box-shadow: inset 3px 0 0 var(--cyan);
-    }
-    .inc-title { font-weight: 600; font-size: 13px; color: var(--text-main); }
-    .inc-meta { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; color: var(--text-muted); }
-
-    .badge {
-      display: inline-block;
-      padding: 2px 7px;
-      border-radius: 5px;
-      font-size: 11px;
-      font-weight: 600;
-      text-transform: uppercase;
-    }
-    .badge.resolved { background: var(--emerald-dim); color: #6ee7b7; }
-    .badge.awaiting_approval { background: var(--amber-dim); color: #fcd34d; }
-    .badge.investigating, .badge.open { background: var(--cyan-dim); color: var(--cyan); }
-    .badge.security_block { background: var(--rose-dim); color: #fda4af; }
-
-    /* Agent Pipeline Strip */
-    .pipeline {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
-    }
-    .agent-node {
-      padding: 9px 10px;
-      border-radius: 9px;
-      border: 1px solid var(--border);
-      background: var(--bg-card);
-      font-size: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-    .agent-node.done { border-color: rgba(16, 185, 129, 0.5); background: rgba(16, 185, 129, 0.08); }
-    .agent-node.active { border-color: var(--cyan); background: var(--cyan-dim); }
-    .agent-node strong { font-size: 12.5px; }
-    .agent-node span { font-size: 11px; color: var(--text-muted); }
-
-    /* Accordion Steps */
-    details.step-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: 9px;
-      padding: 9px 12px;
-    }
-    details.step-card.security_block { border-color: rgba(244, 63, 94, 0.55); background: rgba(244, 63, 94, 0.07); }
-    details.step-card.hitl_request { border-color: rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.08); }
-    details.step-card > summary {
-      list-style: none;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      font-weight: 500;
-      font-size: 13px;
-    }
-    details.step-card > summary::-webkit-details-marker { display: none; }
-    .step-left { display: flex; align-items: center; gap: 8px; }
-    .agent-tag {
-      font-size: 11px;
-      font-weight: 700;
-      padding: 2px 7px;
-      border-radius: 5px;
-      background: #1d2b46;
-      color: var(--cyan);
-      white-space: nowrap;
-    }
-    .step-body {
-      margin-top: 10px;
-      padding-top: 10px;
-      border-top: 1px solid var(--border);
-      font-family: var(--font-mono);
-      font-size: 12px;
-      white-space: pre-wrap;
-      word-break: break-word;
-      color: #cbd5e1;
-      max-height: 260px;
-      overflow-y: auto;
-    }
-
-    /* HITL Approval Card */
-    .hitl-box {
-      border: 1px solid rgba(245, 158, 11, 0.6);
-      background: linear-gradient(180deg, rgba(245, 158, 11, 0.12), rgba(18, 28, 49, 0.95));
-      border-radius: 10px;
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .cmd-box {
-      font-family: var(--font-mono);
-      font-size: 12.5px;
-      padding: 9px 11px;
-      border-radius: 7px;
-      background: #050912;
-      border: 1px solid var(--border-strong);
-      color: #6ee7b7;
-      overflow-x: auto;
-    }
-
-    /* Metrics Grid */
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-    }
-    .kpi {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px;
-    }
-    .kpi-label { font-size: 11px; color: var(--text-muted); }
-    .kpi-val { font-size: 18px; font-weight: 700; color: var(--cyan); margin-top: 2px; }
-    .kpi-val.green { color: var(--emerald); }
-
-    .rca-pre {
-      font-family: var(--font-sans);
-      background: #090f1d;
-      border: 1px solid var(--border);
-      border-radius: 9px;
-      padding: 14px 16px;
-      font-size: 13px;
-      line-height: 1.55;
-    }
-    .rca-pre h2 { font-size: 15px; margin: 0 0 8px 0; color: var(--cyan); }
-    .rca-pre h3 { font-size: 13.5px; margin: 12px 0 6px 0; color: #93c5fd; }
-    .rca-pre ul { margin: 4px 0 8px 18px; padding: 0; }
-    .rca-pre li { margin-bottom: 4px; }
-    .rca-pre code {
-      font-family: var(--font-mono);
-      font-size: 12px;
-      background: #131e36;
-      padding: 1px 5px;
-      border-radius: 4px;
-      color: #6ee7b7;
-    }
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-    .chip {
-      font-size: 11.5px;
-      padding: 5px 9px;
-      border-radius: 999px;
-      background: var(--cyan-dim);
-      border: 1px solid rgba(0, 229, 255, 0.25);
-      color: var(--cyan);
-      cursor: pointer;
-    }
-    .audit-row {
-      font-size: 11.5px;
-      padding: 6px 8px;
-      border-bottom: 1px solid var(--border);
-      font-family: var(--font-mono);
-    }
-    .audit-row:last-child { border-bottom: none; }
-  </style>
+  <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <header class="topbar">
@@ -384,7 +18,7 @@
       <span class="brand-badge">Zero-Trust Multi-Agent SRE</span>
     </div>
 
-    <div class="probes" id="probesBar">
+    <div class="probes">
       <span class="pill"><span class="dot" id="dot-llm"></span><span id="lbl-llm">LLM: ...</span></span>
       <span class="pill"><span class="dot" id="dot-vm"></span>VictoriaMetrics</span>
       <span class="pill"><span class="dot" id="dot-vl"></span>VictoriaLogs</span>
@@ -393,21 +27,21 @@
     </div>
 
     <div class="chaos-bar">
-      <button class="chaos-btn" type="button" onclick="triggerChaos('oom_leak')">⚡ Chaos: OOM Leak</button>
-      <button class="chaos-btn" type="button" onclick="triggerChaos('k8s_crashloop_db')">⚡ Chaos: K8s 503</button>
-      <button class="chaos-btn" type="button" onclick="triggerChaos('disk_log_storm')">⚡ Chaos: Disk 97%</button>
+      <button class="chaos-btn" type="button" onclick="triggerChaos('oom_leak')">⚡ OOM</button>
+      <button class="chaos-btn" type="button" onclick="triggerChaos('k8s_crashloop_db')">⚡ K8s 503</button>
+      <select id="chaosSelect" style="width:185px; padding:5px 8px; font-size:12px;"></select>
+      <button class="chaos-btn" type="button" onclick="triggerChaos()">⚡ Запустить Chaos</button>
     </div>
   </header>
 
   <main class="workspace">
-    <!-- Left Column: Incidents -->
     <aside class="col col-left">
       <section class="card">
         <h2 class="section-title">+ Новый инцидент / Запрос SRE</h2>
         <form class="form-stack" id="newIncidentForm">
           <input id="incTitle" placeholder="Название инцидента или вопрос агенту" required />
-          <input id="incHost" placeholder="Целевой узел (например: k8s-w-02 или obs-01)" />
-          <textarea id="incDesc" rows="2" placeholder="Симптомы, текст алерта или вопрос агенту..."></textarea>
+          <input id="incHost" placeholder="Целевой узел (например: k8s-w-02)" />
+          <textarea id="incDesc" rows="2" placeholder="Симптомы или текст алерта..."></textarea>
           <button type="submit" class="primary">Запустить 4-агентный разбор</button>
         </form>
       </section>
@@ -421,51 +55,87 @@
       </section>
     </aside>
 
-    <!-- Center Column: Agent Reasoning + HITL + RCA -->
     <section class="col">
-      <div class="pipeline" id="pipelineStrip">
-        <div class="agent-node" id="node-TriagePlanner"><strong>1. Planner</strong><span>Скоупинг MCP</span></div>
-        <div class="agent-node" id="node-InvestigatorAgent"><strong>2. Investigator</strong><span>ReAct + MCP</span></div>
-        <div class="agent-node" id="node-GuardrailAgent"><strong>3. Guardrail</strong><span>Zero-Trust + HITL</span></div>
-        <div class="agent-node" id="node-VerifierAgent"><strong>4. Verifier</strong><span>RCA + Recovery</span></div>
+      <div class="tab-bar">
+        <button type="button" class="tab-btn active" data-tab="investigate" onclick="switchTab('investigate')">🕵️ Расследование &amp; HITL</button>
+        <button type="button" class="tab-btn" data-tab="topology" onclick="switchTab('topology')">🗺️ Топология &amp; Бенчмарк</button>
+        <button type="button" class="tab-btn" data-tab="security" onclick="switchTab('security')">🛡️ Zero-Trust Posture</button>
+        <button type="button" class="tab-btn" data-tab="runbooks" onclick="switchTab('runbooks')">📖 Ранбуки (10)</button>
       </div>
 
-      <div id="activeHeader" class="card" style="display:none;">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
-          <div>
-            <div id="activeTitle" style="font-size:16px; font-weight:700;"></div>
-            <div id="activeMeta" style="font-size:12px; color:var(--text-muted); margin-top:4px;"></div>
+      <div id="pane-investigate" class="view-pane active">
+        <div class="pipeline" id="pipelineStrip">
+          <div class="agent-node" id="node-TriagePlanner"><strong>1. Planner</strong><span>Скоупинг MCP</span></div>
+          <div class="agent-node" id="node-InvestigatorAgent"><strong>2. Investigator</strong><span>ReAct + MCP</span></div>
+          <div class="agent-node" id="node-GuardrailAgent"><strong>3. Guardrail</strong><span>Zero-Trust + HITL</span></div>
+          <div class="agent-node" id="node-VerifierAgent"><strong>4. Verifier</strong><span>RCA + Recovery</span></div>
+        </div>
+
+        <div id="activeHeader" class="card" style="display:none;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+            <div>
+              <div id="activeTitle" style="font-size:16px; font-weight:700;"></div>
+              <div id="activeMeta" style="font-size:12px; color:var(--text-muted); margin-top:4px;"></div>
+            </div>
+            <span id="activeStatusBadge" class="badge"></span>
           </div>
-          <span id="activeStatusBadge" class="badge"></span>
+        </div>
+
+        <div id="hitlContainer"></div>
+
+        <div>
+          <h2 class="section-title">Трассировка шагов агентов и MCP-вызовов</h2>
+          <div id="stepsContainer" style="display:flex; flex-direction:column; gap:8px;">
+            <div class="card" style="color:var(--text-muted);">
+              Выберите инцидент слева или нажмите <strong>⚡ OOM</strong> / <strong>⚡ K8s 503</strong> сверху для запуска 4-агентного конвейера.
+            </div>
+          </div>
+        </div>
+
+        <div id="rcaSection" style="display:none;">
+          <h2 class="section-title">
+            <span>Итоговый RCA отчёт</span>
+            <button type="button" id="copyRcaBtn" style="padding:2px 8px; font-size:11px;">Копировать Markdown</button>
+          </h2>
+          <div id="rcaBox" class="rca-pre"></div>
+        </div>
+
+        <div id="suggestionsSection" style="display:none;">
+          <h2 class="section-title">Рекомендуемые следующие шаги</h2>
+          <div id="suggestionsChips" class="chips"></div>
         </div>
       </div>
 
-      <div id="hitlContainer"></div>
-
-      <div>
-        <h2 class="section-title">Трассировка шагов агентов и MCP-вызовов</h2>
-        <div id="stepsContainer" style="display:flex; flex-direction:column; gap:8px;">
-          <div class="card" style="color:var(--text-muted);">
-            Выберите инцидент слева или нажмите одну из кнопок <strong>⚡ Chaos</strong> сверху, чтобы увидеть живую работу 4 агентов (Planner → Investigator → Guardrail → Verifier).
-          </div>
+      <div id="pane-topology" class="view-pane">
+        <div class="card">
+          <h2 class="section-title">Граф зависимостей и Blast Radius (Mermaid)</h2>
+          <pre id="topologyMermaid" class="step-body" style="margin:0;"></pre>
+        </div>
+        <div class="card">
+          <h2 class="section-title">
+            <span>Сквозной бенчмарк всех 7 Chaos-сценариев</span>
+            <button type="button" class="primary" onclick="runBench()">Запустить Benchmark</button>
+          </h2>
+          <pre id="benchOut" class="step-body" style="margin:0;">Нажмите «Запустить Benchmark» для прогона всех сценариев, коррелятора и детектора аномалий.</pre>
         </div>
       </div>
 
-      <div id="rcaSection" style="display:none;">
-        <h2 class="section-title">
-          <span>Итоговый RCA отчёт</span>
-          <button type="button" id="copyRcaBtn" style="padding:2px 8px; font-size:11px;">Копировать Markdown</button>
-        </h2>
-        <div id="rcaBox" class="rca-pre"></div>
+      <div id="pane-security" class="view-pane">
+        <div class="card">
+          <h2 class="section-title">
+            <span>Оценка Zero-Trust Posture</span>
+            <span id="postureScore" class="badge PASS">—</span>
+          </h2>
+        </div>
+        <div id="postureList" style="display:flex; flex-direction:column; gap:8px;"></div>
       </div>
 
-      <div id="suggestionsSection" style="display:none;">
-        <h2 class="section-title">Рекомендуемые следующие шаги</h2>
-        <div id="suggestionsChips" class="chips"></div>
+      <div id="pane-runbooks" class="view-pane">
+        <h2 class="section-title">База операционных регламентов (TF-IDF Search)</h2>
+        <div id="runbookList" style="display:flex; flex-direction:column; gap:8px;"></div>
       </div>
     </section>
 
-    <!-- Right Column: Metrics, Quick Telemetry, Audit -->
     <aside class="col col-right">
       <section>
         <h2 class="section-title">Эффективность и безопасность</h2>
@@ -481,7 +151,7 @@
         <h2 class="section-title">Быстрый инспектор телеметрии</h2>
         <div class="form-stack">
           <div style="display:flex; gap:6px;">
-            <input id="promQuery" value="up" placeholder="PromQL (например: up)" />
+            <input id="promQuery" value="count(up)" placeholder="PromQL (например: up)" />
             <button type="button" onclick="runTelemetry('promql')">PromQL</button>
           </div>
           <div style="display:flex; gap:6px;">
@@ -499,301 +169,6 @@
     </aside>
   </main>
 
-  <script>
-    let activeIncidentId = null;
-    let activeEventSource = null;
-
-    function el(tag, className, text) {
-      const node = document.createElement(tag);
-      if (className) node.className = className;
-      if (text !== undefined && text !== null) node.textContent = String(text);
-      return node;
-    }
-
-    async function fetchJSON(url, options) {
-      const resp = await fetch(url, options);
-      if (!resp.ok) throw new Error(await resp.text());
-      return await resp.json();
-    }
-
-    async function loadHealth() {
-      try {
-        const h = await fetchJSON('/api/health');
-        const cfg = h.config || {};
-        const probes = h.probes || {};
-        document.getElementById('lbl-llm').textContent = `LLM: ${cfg.llm_provider} (${cfg.llm_model})`;
-        document.getElementById('dot-llm').className = 'dot up';
-        document.getElementById('dot-vm').className = 'dot ' + (probes.victoriametrics ? 'up' : 'warn');
-        document.getElementById('dot-vl').className = 'dot ' + (probes.victorialogs ? 'up' : 'warn');
-        document.getElementById('dot-am').className = 'dot ' + (probes.alertmanager ? 'up' : 'warn');
-        document.getElementById('dot-tg').className = 'dot ' + (probes.telegram_hitl ? 'up' : 'warn');
-      } catch (e) { console.error(e); }
-    }
-
-    async function loadIncidents() {
-      const data = await fetchJSON('/api/incidents');
-      const list = document.getElementById('incidentList');
-      list.replaceChildren();
-      if (!data.incidents.length) {
-        list.appendChild(el('div', 'card', 'Пока нет инцидентов. Нажмите Chaos или создайте запрос.'));
-        return;
-      }
-      for (const inc of data.incidents) {
-        const item = el('div', 'inc-item' + (inc.id === activeIncidentId ? ' active' : ''));
-        item.onclick = () => selectIncident(inc.id);
-        item.appendChild(el('div', 'inc-title', inc.title));
-        const meta = el('div', 'inc-meta');
-        meta.appendChild(el('span', null, `${inc.target_host || 'cluster'} · ${inc.source}`));
-        meta.appendChild(el('span', `badge ${inc.status}`, inc.status));
-        item.appendChild(meta);
-        list.appendChild(item);
-      }
-    }
-
-    async function loadAudit() {
-      const data = await fetchJSON('/api/audit');
-      const box = document.getElementById('auditList');
-      box.replaceChildren();
-      for (const row of (data.audit || []).slice(0, 25)) {
-        const div = el('div', 'audit-row');
-        const tag = el('span', `badge ${row.decision === 'BLOCK' ? 'security_block' : (row.decision.includes('HITL') ? 'awaiting_approval' : 'resolved')}`, row.decision);
-        div.appendChild(tag);
-        div.appendChild(document.createTextNode(` [${row.actor}] ${row.action} — ${row.detail}`));
-        box.appendChild(div);
-      }
-    }
-
-    function updatePipeline(steps) {
-      const seen = new Set((steps || []).map(s => s.agent_name));
-      for (const name of ['TriagePlanner', 'InvestigatorAgent', 'GuardrailAgent', 'VerifierAgent']) {
-        const node = document.getElementById(`node-${name}`);
-        if (node) node.className = 'agent-node' + (seen.has(name) ? ' done' : '');
-      }
-    }
-
-    function appendStepElement(step) {
-      const container = document.getElementById('stepsContainer');
-      const det = el('details', `step-card ${step.step_type || ''}`);
-      if (step.step_type === 'security_block' || step.step_type === 'hitl_request') det.open = true;
-
-      const sum = el('summary');
-      const left = el('span', 'step-left');
-      left.appendChild(el('span', 'agent-tag', step.agent_name));
-      left.appendChild(el('span', null, step.title));
-      sum.appendChild(left);
-      if (step.duration_ms) sum.appendChild(el('span', null, `${step.duration_ms} ms`));
-      det.appendChild(sum);
-
-      const body = el('pre', 'step-body', JSON.stringify(step.detail || {}, null, 2));
-      det.appendChild(body);
-      container.appendChild(det);
-    }
-
-    function renderIncident(inc) {
-      activeIncidentId = inc.id;
-      document.getElementById('activeHeader').style.display = 'block';
-      document.getElementById('activeTitle').textContent = inc.title;
-      document.getElementById('activeMeta').textContent = `ID: ${inc.id} · Host: ${inc.target_host || 'auto'} · Domain: ${inc.domain} · Source: ${inc.source}`;
-      const badge = document.getElementById('activeStatusBadge');
-      badge.className = `badge ${inc.status}`;
-      badge.textContent = inc.status;
-
-      document.getElementById('kpiConf').textContent = inc.confidence ? `${Math.round(inc.confidence * 100)}%` : '—';
-      document.getElementById('kpiMttr').textContent = inc.mttr_seconds ? `${inc.mttr_seconds}s` : '—';
-      document.getElementById('kpiSaved').textContent = inc.tokens_saved ? `-${inc.tokens_saved} tok` : '—';
-      document.getElementById('kpiRedact').textContent = String(inc.secrets_redacted || 0);
-
-      updatePipeline(inc.steps || []);
-      const stepsBox = document.getElementById('stepsContainer');
-      stepsBox.replaceChildren();
-      for (const st of (inc.steps || [])) appendStepElement(st);
-
-      const hitlBox = document.getElementById('hitlContainer');
-      hitlBox.replaceChildren();
-      for (const ap of (inc.approvals || [])) {
-        if (ap.status === 'pending') {
-          const card = el('div', 'hitl-box');
-          card.appendChild(el('strong', null, `🛡️ Требуется подтверждение оператора (HITL · риск: ${ap.risk_level})`));
-          card.appendChild(el('div', null, ap.reason));
-          card.appendChild(el('div', 'cmd-box', ap.command));
-          const btns = el('div', null);
-          btns.style.display = 'flex';
-          btns.style.gap = '10px';
-          const okBtn = el('button', 'approve-btn', '✅ Подтвердить и выполнить');
-          okBtn.type = 'button';
-          okBtn.onclick = () => decideApproval(ap.id, true);
-          const noBtn = el('button', 'reject-btn', '❌ Отклонить');
-          noBtn.type = 'button';
-          noBtn.onclick = () => decideApproval(ap.id, false);
-          btns.appendChild(okBtn);
-          btns.appendChild(noBtn);
-          card.appendChild(btns);
-          hitlBox.appendChild(card);
-        }
-      }
-
-      function appendInlineFormatted(parent, text) {
-        const parts = String(text).split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-        for (const part of parts) {
-          if (!part) continue;
-          if (part.startsWith('**') && part.endsWith('**')) {
-            parent.appendChild(el('strong', null, part.slice(2, -2)));
-          } else if (part.startsWith('`') && part.endsWith('`')) {
-            parent.appendChild(el('code', null, part.slice(1, -1)));
-          } else {
-            parent.appendChild(document.createTextNode(part));
-          }
-        }
-      }
-
-      function renderMarkdownSafe(container, md) {
-        container.replaceChildren();
-        let ul = null;
-        for (const rawLine of String(md || '').split('\n')) {
-          const line = rawLine.trim();
-          if (!line) { ul = null; continue; }
-          if (line.startsWith('## ')) {
-            ul = null;
-            const h2 = el('h2');
-            appendInlineFormatted(h2, line.slice(3));
-            container.appendChild(h2);
-          } else if (line.startsWith('### ')) {
-            ul = null;
-            const h3 = el('h3');
-            appendInlineFormatted(h3, line.slice(4));
-            container.appendChild(h3);
-          } else if (line.startsWith('- ')) {
-            if (!ul) { ul = el('ul'); container.appendChild(ul); }
-            const li = el('li');
-            appendInlineFormatted(li, line.slice(2));
-            ul.appendChild(li);
-          } else {
-            ul = null;
-            const p = el('p');
-            p.style.margin = '4px 0';
-            appendInlineFormatted(p, line);
-            container.appendChild(p);
-          }
-        }
-      }
-
-      const rcaSec = document.getElementById('rcaSection');
-      if (inc.rca_markdown) {
-        rcaSec.style.display = 'block';
-        renderMarkdownSafe(document.getElementById('rcaBox'), inc.rca_markdown);
-        document.getElementById('copyRcaBtn').onclick = () => navigator.clipboard.writeText(inc.rca_markdown);
-      } else {
-        rcaSec.style.display = 'none';
-      }
-
-      const sugSec = document.getElementById('suggestionsSection');
-      const sugChips = document.getElementById('suggestionsChips');
-      sugChips.replaceChildren();
-      if ((inc.suggestions || []).length) {
-        sugSec.style.display = 'block';
-        for (const s of inc.suggestions) {
-          const chip = el('button', 'chip', s);
-          chip.type = 'button';
-          chip.onclick = () => {
-            document.getElementById('incTitle').value = s;
-            document.getElementById('incHost').value = inc.target_host || '';
-          };
-          sugChips.appendChild(chip);
-        }
-      } else {
-        sugSec.style.display = 'none';
-      }
-    }
-
-    async function selectIncident(id) {
-      const data = await fetchJSON(`/api/incidents/${id}`);
-      renderIncident(data.incident);
-      loadIncidents();
-    }
-
-    function startSSE(incidentId) {
-      if (activeEventSource) activeEventSource.close();
-      activeIncidentId = incidentId;
-      document.getElementById('stepsContainer').replaceChildren();
-      document.getElementById('hitlContainer').replaceChildren();
-      document.getElementById('rcaSection').style.display = 'none';
-      updatePipeline([]);
-
-      const es = new EventSource(`/api/incidents/${incidentId}/stream`);
-      activeEventSource = es;
-
-      es.addEventListener('step', (e) => {
-        const step = JSON.parse(e.data);
-        appendStepElement(step);
-        const node = document.getElementById(`node-${step.agent_name}`);
-        if (node) node.className = 'agent-node done';
-      });
-      es.addEventListener('completed', async () => {
-        es.close();
-        await selectIncident(incidentId);
-        await loadAudit();
-      });
-      es.addEventListener('error', () => {
-        es.close();
-        loadIncidents();
-      });
-    }
-
-    async function triggerChaos(scenario) {
-      const res = await fetchJSON('/api/chaos/inject', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scenario }),
-      });
-      await loadIncidents();
-      renderIncident(res.incident);
-      startSSE(res.incident.id);
-    }
-
-    async function decideApproval(approvalId, approved) {
-      const res = await fetchJSON(`/api/approvals/${approvalId}/decide`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approved, decided_by: 'web-operator' }),
-      });
-      if (res.incident) renderIncident(res.incident);
-      await loadIncidents();
-      await loadAudit();
-    }
-
-    async function runTelemetry(kind) {
-      const q = document.getElementById(kind === 'promql' ? 'promQuery' : 'logQuery').value;
-      const host = document.getElementById('incHost').value;
-      const res = await fetchJSON(`/api/telemetry/${kind}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: q, target_host: host }),
-      });
-      document.getElementById('telemetryOut').textContent = JSON.stringify(res.data || res, null, 2);
-      loadAudit();
-    }
-
-    document.getElementById('newIncidentForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const title = document.getElementById('incTitle').value.trim();
-      const target_host = document.getElementById('incHost').value.trim();
-      const description = document.getElementById('incDesc').value.trim();
-      if (!title) return;
-      const res = await fetchJSON('/api/incidents', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, target_host, description, auto_investigate: false }),
-      });
-      await loadIncidents();
-      renderIncident(res.incident);
-      startSSE(res.incident.id);
-    });
-
-    async function refreshAll() {
-      await Promise.all([loadHealth(), loadIncidents(), loadAudit()]);
-    }
-
-    refreshAll();
-  </script>
+  <script src="/static/app.js"></script>
 </body>
 </html>

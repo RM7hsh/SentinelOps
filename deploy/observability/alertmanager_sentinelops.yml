@@ -1,0 +1,21 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  group_by: ["alertname", "instance", "namespace"]
+  group_wait: 20s
+  group_interval: 2m
+  repeat_interval: 2h
+  receiver: "sentinelops-aiops"
+  routes:
+    - matchers:
+        - severity=~"critical|high"
+      receiver: "sentinelops-aiops"
+      continue: true
+
+receivers:
+  - name: "sentinelops-aiops"
+    webhook_configs:
+      - url: "http://192.168.77.248:8088/api/webhooks/alertmanager"
+        send_resolved: true
+        max_alerts: 10

@@ -45,6 +45,9 @@ class Settings:
     vlogs_url: str = field(default_factory=lambda: os.getenv("SENTINEL_VLOGS_URL", "").rstrip("/"))
     alertmanager_url: str = field(default_factory=lambda: os.getenv("SENTINEL_ALERTMANAGER_URL", "").rstrip("/"))
     grafana_url: str = field(default_factory=lambda: os.getenv("SENTINEL_GRAFANA_URL", "").rstrip("/"))
+    tempo_url: str = field(default_factory=lambda: os.getenv("SENTINEL_TEMPO_URL", "").rstrip("/"))
+    netbox_url: str = field(default_factory=lambda: os.getenv("SENTINEL_NETBOX_URL", "").rstrip("/"))
+    netbox_token: str = field(default_factory=lambda: os.getenv("SENTINEL_NETBOX_TOKEN", ""))
     zabbix_url: str = field(default_factory=lambda: os.getenv("SENTINEL_ZABBIX_URL", "").rstrip("/"))
     zabbix_token: str = field(default_factory=lambda: os.getenv("SENTINEL_ZABBIX_TOKEN", ""))
 
@@ -64,6 +67,10 @@ class Settings:
 
     telegram_bot_token: str = field(default_factory=lambda: os.getenv("SENTINEL_TELEGRAM_BOT_TOKEN", ""))
     telegram_chat_id: str = field(default_factory=lambda: os.getenv("SENTINEL_TELEGRAM_CHAT_ID", ""))
+    telegram_api_base: str = field(default_factory=lambda: os.getenv("SENTINEL_TELEGRAM_API_BASE", "https://api.telegram.org"))
+    telegram_proxy: str = field(default_factory=lambda: os.getenv("SENTINEL_TELEGRAM_PROXY", ""))
+    telegram_connect_ip: str = field(default_factory=lambda: os.getenv("SENTINEL_TELEGRAM_CONNECT_IP", ""))
+    nextcloud_talk_webhook: str = field(default_factory=lambda: os.getenv("SENTINEL_NEXTCLOUD_TALK_WEBHOOK", ""))
     read_only_strict: bool = field(
         default_factory=lambda: os.getenv("SENTINEL_READ_ONLY_STRICT", "true").lower() in ("1", "true", "yes")
     )
@@ -85,6 +92,10 @@ class Settings:
             "kubeconfig_configured": bool(self.kubeconfig or (self.k8s_api_url and self.k8s_token_file)),
             "ssh_user": self.ssh_user,
             "ssh_hosts_count": len(self.ssh_allowed_hosts),
-            "telegram_configured": bool(self.telegram_bot_token and self.telegram_chat_id),
+            "telegram_configured": bool(self.telegram_bot_token),
+            "telegram_chat_bound": bool(self.telegram_chat_id),
+            "nextcloud_talk_configured": bool(self.nextcloud_talk_webhook),
+            "netbox_configured": bool(self.netbox_url and self.netbox_token),
+            "tempo_configured": bool(self.tempo_url),
             "read_only_strict": self.read_only_strict,
         }

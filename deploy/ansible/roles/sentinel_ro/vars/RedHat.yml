@@ -1,0 +1,6 @@
+---
+sentinel_ro_log_groups:
+  - systemd-journal
+  - adm
+sentinel_ro_sudo_bin_dir: /usr/bin
+sentinel_ro_selinux_enforcing: true
