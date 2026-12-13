@@ -267,7 +267,12 @@ class SentinelOrchestrator:
             f"Верификация восстановления после HITL: {'УСПЕШНО' if ver['verified'] else 'ТРЕБУЕТ ВНИМАНИЯ'}",
             ver,
         )
-        new_rca = (inc.get("rca_markdown") or "") + (
+        base_rca = inc.get("rca_markdown") or ""
+        base_rca = base_rca.replace(
+            f"`Awaiting HITL Approval ({approval_id})`",
+            f"`Resolved & Verified via HITL ({approval_id})`",
+        )
+        new_rca = base_rca + (
             f"\n### Верификация восстановления (`VerifierAgent`)\n"
             f"- **Подтверждено оператором:** `{decided_by}`\n"
             f"- **Результат выполнения:** `{exec_output}`\n"

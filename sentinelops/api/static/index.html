@@ -39,6 +39,9 @@
       font-family: var(--font-sans);
       font-size: 14px;
       line-height: 1.45;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
     }
 
     /* Top Navigation Bar */
@@ -144,7 +147,8 @@
     .workspace {
       display: grid;
       grid-template-columns: 300px minmax(460px, 1fr) 360px;
-      height: calc(100vh - 57px);
+      flex: 1;
+      min-height: 0;
       overflow: hidden;
     }
     @media (max-width: 1120px) {
@@ -331,13 +335,24 @@
 
     .rca-pre {
       font-family: var(--font-sans);
-      white-space: pre-wrap;
       background: #090f1d;
       border: 1px solid var(--border);
       border-radius: 9px;
-      padding: 12px;
+      padding: 14px 16px;
       font-size: 13px;
       line-height: 1.55;
+    }
+    .rca-pre h2 { font-size: 15px; margin: 0 0 8px 0; color: var(--cyan); }
+    .rca-pre h3 { font-size: 13.5px; margin: 12px 0 6px 0; color: #93c5fd; }
+    .rca-pre ul { margin: 4px 0 8px 18px; padding: 0; }
+    .rca-pre li { margin-bottom: 4px; }
+    .rca-pre code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      background: #131e36;
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #6ee7b7;
     }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; }
     .chip {
@@ -390,7 +405,7 @@
       <section class="card">
         <h2 class="section-title">+ Новый инцидент / Запрос SRE</h2>
         <form class="form-stack" id="newIncidentForm">
-          <input id="incTitle" placeholder="Например: Высокий Load Average или 503 на Ingress" required />
+          <input id="incTitle" placeholder="Название инцидента или вопрос агенту" required />
           <input id="incHost" placeholder="Целевой узел (например: k8s-w-02 или obs-01)" />
           <textarea id="incDesc" rows="2" placeholder="Симптомы, текст алерта или вопрос агенту..."></textarea>
           <button type="submit" class="primary">Запустить 4-агентный разбор</button>
@@ -617,10 +632,55 @@
         }
       }
 
+      function appendInlineFormatted(parent, text) {
+        const parts = String(text).split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+        for (const part of parts) {
+          if (!part) continue;
+          if (part.startsWith('**') && part.endsWith('**')) {
+            parent.appendChild(el('strong', null, part.slice(2, -2)));
+          } else if (part.startsWith('`') && part.endsWith('`')) {
+            parent.appendChild(el('code', null, part.slice(1, -1)));
+          } else {
+            parent.appendChild(document.createTextNode(part));
+          }
+        }
+      }
+
+      function renderMarkdownSafe(container, md) {
+        container.replaceChildren();
+        let ul = null;
+        for (const rawLine of String(md || '').split('\n')) {
+          const line = rawLine.trim();
+          if (!line) { ul = null; continue; }
+          if (line.startsWith('## ')) {
+            ul = null;
+            const h2 = el('h2');
+            appendInlineFormatted(h2, line.slice(3));
+            container.appendChild(h2);
+          } else if (line.startsWith('### ')) {
+            ul = null;
+            const h3 = el('h3');
+            appendInlineFormatted(h3, line.slice(4));
+            container.appendChild(h3);
+          } else if (line.startsWith('- ')) {
+            if (!ul) { ul = el('ul'); container.appendChild(ul); }
+            const li = el('li');
+            appendInlineFormatted(li, line.slice(2));
+            ul.appendChild(li);
+          } else {
+            ul = null;
+            const p = el('p');
+            p.style.margin = '4px 0';
+            appendInlineFormatted(p, line);
+            container.appendChild(p);
+          }
+        }
+      }
+
       const rcaSec = document.getElementById('rcaSection');
       if (inc.rca_markdown) {
         rcaSec.style.display = 'block';
-        document.getElementById('rcaBox').textContent = inc.rca_markdown;
+        renderMarkdownSafe(document.getElementById('rcaBox'), inc.rca_markdown);
         document.getElementById('copyRcaBtn').onclick = () => navigator.clipboard.writeText(inc.rca_markdown);
       } else {
         rcaSec.style.display = 'none';
