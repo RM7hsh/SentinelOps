@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="color-scheme" content="dark" />
+  <title>SentinelOps — Техническая презентация</title>
+  <style>
+    @page { size: 1280px 720px; margin: 0; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: #04070f;
+      color: #e6edf7;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    .slide {
+      width: 1280px;
+      height: 720px;
+      padding: 46px 56px;
+      margin: 0 auto 24px auto;
+      background: radial-gradient(circle at top right, rgba(0, 229, 255, 0.08), transparent 45%),
+                  radial-gradient(circle at bottom left, rgba(16, 185, 129, 0.07), transparent 45%),
+                  #080e1c;
+      border: 1px solid #1b2a47;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      page-break-after: always;
+      position: relative;
+    }
+    @media print {
+      body { background: #080e1c; }
+      .slide { margin: 0; border: none; }
+    }
+    .slide-hdr {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #1d2e4d;
+      padding-bottom: 14px;
+    }
+    .kicker {
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: #00e5ff;
+      font-weight: 700;
+    }
+    .page-num { font-size: 13px; color: #7c92b3; font-family: ui-monospace, monospace; }
+    h1 { font-size: 46px; line-height: 1.15; margin: 12px 0; color: #fff; }
+    h2 { font-size: 30px; line-height: 1.2; margin: 12px 0 18px 0; color: #fff; }
+    h3 { font-size: 18px; margin: 0 0 8px 0; color: #00e5ff; }
+    p, li { font-size: 17px; line-height: 1.48; color: #cbd5e1; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+    .card {
+      background: #0f182c;
+      border: 1px solid #223557;
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .card.accent-cyan { border-color: rgba(0, 229, 255, 0.45); }
+    .card.accent-green { border-color: rgba(16, 185, 129, 0.45); }
+    .card.accent-amber { border-color: rgba(245, 158, 11, 0.45); }
+    .big-num { font-size: 40px; font-weight: 800; color: #10b981; margin: 4px 0; }
+    .big-num.cyan { color: #00e5ff; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: #13203a;
+      color: #6ee7b7;
+      padding: 2px 7px;
+      border-radius: 5px;
+      font-size: 14.5px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 15.5px; }
+    th, td { border: 1px solid #223557; padding: 11px 14px; text-align: left; }
+    th { background: #12203a; color: #00e5ff; font-weight: 700; }
+    td strong { color: #fff; }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      color: #64748b;
+      border-top: 1px solid #182640;
+      padding-top: 10px;
+    }
+  </style>
+</head>
+<body>
+
+<!-- Slide 1 -->
+<section class="slide">
+  <div class="slide-hdr">
+    <span class="kicker">SentinelOps · Архитектура и технические результаты</span>
+    <span class="page-num">01 / 09</span>
+  </div>
+  <div>
+    <div style="display:inline-block; padding:6px 14px; border-radius:999px; background:rgba(0,229,255,0.12); border:1px solid rgba(0,229,255,0.35); color:#00e5ff; font-weight:600; margin-bottom:14px;">
+      Zero-Trust Multi-Agent AIOps &amp; SRE Platform
+    </div>
+    <h1>SentinelOps: автономное расследование<br/>и верификация ИТ-инцидентов</h1>
+    <p style="font-size:21px; max-width:980px; color:#94a3b8;">
+      Мультиагентная on-premises система для гибридных Linux- и Kubernetes-контуров, объединяющая
+      скоупированный MCP-шлюз, 4 эшелона Read-Only защиты, Human-in-the-Loop в Web UI / Telegram
+      и автоматическую пост-верификацию восстановления сервисов.
+    </p>
+    <div class="grid-4" style="margin-top:28px;">
+      <div class="card accent-cyan"><div class="big-num cyan">4 агента</div><p>Planner → Investigator → Guardrail → Verifier</p></div>
+      <div class="card accent-green"><div class="big-num">-98%</div><p>Экономия контекста LLM (1 102 vs 60 000 токенов)</p></div>
+      <div class="card accent-green"><div class="big-num">4 уровня</div><p>Zero-Trust защита ОС, RBAC, Policy Gate, Redactor</p></div>
+      <div class="card accent-amber"><div class="big-num cyan">100%</div><p>On-Premises &amp; поддержка открытых LLM (DeepSeek / Ollama)</p></div>
+    </div>
+  </div>
+  <div class="footer"><span>SentinelOps Technical Deck</span><span>2026</span></div>
+</section>
+
+<!-- Slide 2 -->
+<section class="slide">
+  <div class="slide-hdr">
+    <span class="kicker">Техническая проблематика и сравнение с аналогами</span>
+    <span class="page-num">02 / 09</span>
+  </div>
+  <div>
+    <h2>Почему классический мониторинг и существующие AI-агенты недостаточны</h2>
+    <div class="grid-3" style="margin-bottom:20px;">
+      <div class="card">
+        <h3>1. Шторм алертов и фрагментация</h3>
+        <p>Метрики (VictoriaMetrics/Prometheus), логи (VictoriaLogs) и алерты (Alertmanager/Zabbix) изолированы; ручная локализация (RCA) занимает 35–45 минут.</p>
+      </div>
+      <div class="card">
+        <h3>2. Токеновый взрыв и галлюцинации</h3>
+        <p>Универсальные агенты загружают до ~60 000 токенов схем при старте и передают сырые дампы логов, вызывая переполнение контекста.</p>
+      </div>
+      <div class="card">
+        <h3>3. Риск опасных мутаций в проде</h3>
+        <p>Предоставление LLM-агенту прямого SSH/kubectl без жёсткой read-only изоляции и HITL грозит изменением конфигов и простоем.</p>
+      </div>
+    </div>
+    <table>
+      <thead>
+        <tr><th>Характеристика</th><th>K8sGPT</th><th>HolmesGPT (базовый)</th><th>SentinelOps (наше решение)</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Целевая среда</td><td>Только Kubernetes</td><td>Преимущественно K8s / Cloud</td><td><strong>Гибрид: Linux ВМ / systemd / Docker + K8s</strong></td></tr>
+        <tr><td>Стартовый промпт</td><td>Фиксированные анализаторы</td><td>До 60 000 токенов</td><td><strong>~1 100–2 500 токенов (доменный скоупинг)</strong></td></tr>
+        <tr><td>Защита от мутаций</td><td>Только подсказки</td><td>Нет встроенного OS-изолятора</td><td><strong>4 эшелона (sentinel-ro, sudoers, RBAC, Policy Gate)</strong></td></tr>
+        <tr><td>Подтверждение и проверка</td><td>Нет</td><td>Нет авто-верификации после фикса</td><td><strong>HITL (Web + Telegram) + VerifierAgent</strong></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="footer"><span>Сравнительный анализ архитектуры</span><span>02</span></div>
+</section>
+
+<!-- Slide 3 -->
+<section class="slide">
+  <div class="slide-hdr">
+    <span class="kicker">Мультиагентный конвейер</span>
+    <span class="page-num">03 / 09</span>
+  </div>
+  <div>
+    <h2>Роли четырёх специализированных агентов и MCP JSON-RPC 2.0</h2>
+    <div class="grid-2">
+      <div class="card accent-cyan">
+        <h3>1. TriagePlanner (Маршрутизатор контекста)</h3>
+        <p>Классифицирует входящий алерт (Alertmanager webhook / ручной запрос / Chaos) и подключает <strong>только релевантный доменный набор MCP-инструментов</strong> (<code>observability</code>, <code>linux_host</code>, <code>kubernetes</code>, <code>runbooks</code>), формируя первичные гипотезы.</p>
+      </div>
+      <div class="card accent-cyan">
+        <h3>2. InvestigatorAgent (ReAct-расследователь)</h3>
+        <p>Итеративный цикл «Гипотеза → MCP Tool Call → Наблюдение». Собирает доказательства из <code>VictoriaMetrics</code> (PromQL), <code>VictoriaLogs</code> (LogsQL), <code>Kubernetes REST RO</code> и <code>SSH sentinel-ro</code> до подтверждения корневой причины.</p>
+      </div>
+      <div class="card accent-amber">
+        <h3>3. GuardrailAgent + SecretRedactor</h3>
+        <p>Перехватывает каждый вызов инструмента до исполнения (AST/Regex whitelist) и вырезает секреты/токены до отправки в LLM. Любую мутацию ставит в очередь <strong>HITL (Web UI + Telegram Inline)</strong>.</p>
+      </div>
+      <div class="card accent-green">
+        <h3>4. VerifierAgent (Верификатор и RCA)</h3>
+        <p>Рассчитывает <code>Confidence Score</code> (0–100%), MTTR и формирует структурированный отчёт RCA. После подтверждения HITL оператором <strong>повторно опрашивает метрики, логи и поды</strong>, подтверждая восстановление.</p>
+      </div>
+    </div>
+  </div>
+  <div class="footer"><span>Архитектура SentinelOps</span><span>03</span></div>
+</section>
+
+<!-- Slide 4 -->
+<section class="slide">
+  <div class="slide-hdr">
+    <span class="kicker">Оптимизация LLM и Context Budget Management</span>
+    <span class="page-num">04 / 09</span>
+  </div>
+  <div>
+    <h2>Снижение стоимости и задержек: доменный скоупинг и сжатие логов</h2>
+    <div class="grid-2">
+      <div class="card accent-green">
+        <h3>Механизм 1: Динамический скоупинг MCP-схем</h3>
+        <p>Вместо загрузки всех интеграций (AWS/GCP/Azure/Helm/ArgoCD) <code>TriagePlanner</code> выдаёт <code>InvestigatorAgent</code> только нужные JSON-схемы текущего инцидента.</p>
+        <div class="big-num">60 000 → 1 102 tok</div>
+        <p>Зафиксированная в живом запуске экономия: <strong>-58 898 токенов (-98%)</strong> на старте расследования.</p>
+      </div>
+      <div class="card accent-cyan">
+        <h3>Механизм 2: Серверная агрегация лог-штормов</h3>
+        <p><code>ContextBudgetManager.compress_logs()</code> нормализует таймстемпы и PID/ID, схлопывая тысячи повторяющихся строк в формат <code>[×N occurrences]</code> и приоритизируя <code>ERROR/FATAL/OOM/503</code> строки в пределах 2 600 символов.</p>
+        <p>Поддержка OpenAI-compatible API (vLLM, Ollama, LiteLLM), бесплатного шлюза <code>OpenCode DeepSeek</code> и детерминированного <code>Replay</code>-режима для CI.</p>
+      </div>
+    </div>
+  </div>
+  <div class="footer"><span>Эффективность контекстного окна</span><span>04</span></div>
+</section>
+
+<!-- Slide 5 -->
+<section class="slide">
+  <div class="slide-hdr">
+    <span class="kicker">Информационная безопасность</span>
+    <span class="page-num">05 / 09</span>
+  </div>
+  <div>
+    <h2>Четыре эшелона Zero-Trust защиты инфраструктуры</h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3>Эшелон 1–2: ОС и Kubernetes (Ansible + RBAC)</h3>
+        <ul>
+          <li>Роль <code>deploy/ansible/roles/sentinel_ro</code> создаёт пользователя <code>sentinel-ro</code> (группы <code>adm</code>, <code>systemd-journal</code>, без <code>wheel/docker</code>).</li>
+          <li>Выделенный SSH-ключ, полностью отсутствующий у <code>root</code> (<code>Permission denied</code> проверено).</li>
+          <li><code>/etc/sudoers.d/sentinel-ro</code>: <code>NOPASSWD</code> только на явные пути (<code>journalctl</code>, <code>dmesg</code>, <code>ss</code>, <code>systemctl status</code>). <code>sudo rm</code> возвращает отказ ОС.</li>
+          <li><code>ClusterRole sentinel-ro-reader</code>: только чтение подов/нод/событий, доступ к <code>Secret</code> даёт <code>403 Forbidden</code>.</li>
+        </ul>
+      </div>
+      <div class="card accent-green">
+        <h3>Эшелон 3–4: Policy Gate и SecretRedactor</h3>
+        <ul>
+          <li><code>SecurityPolicyEngine</code> блокирует метасимволы (<code>$(...)</code>, <code>;</code>, <code>&amp;&amp;</code>, <code>&gt;</code>), инъекции и мутации до вызова SSH/kubectl.</li>
+          <li><code>SecretRedactor</code> вырезает Bearer-токены, API-ключи, пароли в URL, Telegram-токены и блоки <code>PRIVATE KEY</code> до отправки в LLM.</li>
+          <li>Все решения (<code>ALLOW</code>, <code>BLOCK</code>, <code>REDACT</code>, <code>HITL_APPROVED</code>) пишутся в неизменяемый <code>security_audit</code> в SQLite WAL.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="footer"><span>Zero-Trust Read-Only &amp; Audit</span><span>05</span></div>
+</section>
+
+<!-- Slide 6 -->
+<section class="slide">
+  <div class="slide-hdr">
+    <span class="kicker">Человек в контуре (HITL) и веб-консоль SRE</span>
+    <span class="page-num">06 / 09</span>
+  </div>
+  <div>
+    <h2>Безопасное устранение сбоев: Web Console + Telegram Bot + Verifier</h2>
+    <div class="grid-3">
+      <div class="card">
+        <h3>3-колоночная SRE Web Console</h3>
+        <p>Потоковая передача шагов через <strong>Server-Sent Events (SSE)</strong>: лента инцидентов слева, живая трассировка 4 агентов и карточки MCP по центру, KPI, PromQL/LogsQL раннер и Audit Log справа.</p>
+      </div>
+      <div class="card accent-amber">
+        <h3>Двухканальный HITL (Web + Telegram)</h3>
+        <p>Для безопасных шаблонов починки (<code>systemctl restart</code>, <code>kubectl rollout restart</code>, <code>journalctl --vacuum-size</code>) создаётся тикет в <code>pending_approvals</code> с кнопками <code>✅ Выполнить / ❌ Отклонить</code>.</p>
+      </div>
+      <div class="card accent-green">
+        <h3>Автоматическая пост-верификация</h3>
+        <p>Сразу после подтверждения <code>VerifierAgent</code> повторно запрашивает метрики, логи и состояние подов, фиксируя фактическое восстановление в итоговом отчёте RCA.</p>
+      </div>
+    </div>
+  </div>
+  <div class="footer"><span>Human-in-the-Loop &amp; UX</span><span>06</span></div>
+</section>
+
+<!-- Slide 7 -->
+<section class="slide">
+  <div class="slide-hdr">
+    <span class="kicker">Апробация на реальном лабораторном кластере</span>
+    <span class="page-num">07 / 09</span>
+  </div>
+  <div>
+    <h2>Результаты проверки на живом стенде (Kubernetes v1.37.3 + VictoriaMetrics)</h2>
+    <div class="grid-2">
+      <div class="card accent-cyan">
+        <h3>Инфраструктурный стенд проверки</h3>
+        <ul>
+          <li>6-нодовый HA-кластер Kubernetes <code>v1.37.3</code> (<code>k8s-cp-01..03</code>, <code>k8s-w-01..03</code>, Cilium eBPF).</li>
+          <li>Выделенный узел наблюдаемости <code>obs-01</code>: <strong>VictoriaMetrics</strong> (55 активных таргетов), <strong>VictoriaLogs</strong>, <strong>Alertmanager</strong>.</li>
+          <li>Провижининг Ansible <code>sentinel_ro</code>: первый прогон <code>changed=6</code>, повторный <strong><code>changed=0</code> (идемпотентность)</strong>.</li>
+        </ul>
+      </div>
+      <div class="card accent-green">
+        <h3>Фактические метрики живого прогона (DeepSeek)</h3>
+        <ul>
+          <li>LLM: <code>opencode/deepseek-v4.1-flash-free</code> (стоимость инференса <code>$0</code>).</li>
+          <li>Вызовы MCP: <code>search_runbooks</code> (3 ms), <code>inspect_kubernetes</code> (122 ms — 6/6 нод Ready), <code>query_metrics</code> (56 ms — 55 таргетов).</li>
+          <li>Стартовый скоупинг: <strong>1 102 токена (-98% от 60 000)</strong>, уверенность <strong>82%</strong>, отсутствие ложных рекомендаций мутаций.</li>
+          <li>RBAC проверка: чтение <code>pods</code> → <strong>200 OK</strong>, чтение <code>secrets</code> → <strong>403 Forbidden</strong>.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="footer"><span>Подтверждённые эксперименты на живом стенде</span><span>07</span></div>
+</section>
+
+<!-- Slide 8 -->
+<section class="slide">
+  <div class="slide-hdr">
+    <span class="kicker">Chaos Engineering и автоматизированное тестирование</span>
+    <span class="page-num">08 / 09</span>
+  </div>
+  <div>
+    <h2>Встроенная Chaos-лаборатория и покрытие тестами (10/10 pytest)</h2>
+    <div class="grid-3" style="margin-bottom:20px;">
+      <div class="card">
+        <h3>Сценарий 1: OOM Leak</h3>
+        <p>Симуляция утечки RSS в <code>telemetry-ingestor.service</code> (96.3% RAM, OOM Kill) → диагностика за 3 MCP-вызова → HITL <code>systemctl restart</code> → верификация снижения памяти до 34.3%.</p>
+      </div>
+      <div class="card">
+        <h3>Сценарий 2: K8s CrashLoop / 503</h3>
+        <p>Разрыв пула с Valkey (68% HTTP 503) → корреляция <code>kubectl</code> + PromQL + runbook <code>RB-02</code> → HITL <code>rollout restart</code> → верификация <code>503 = 0%</code> (Confidence 84%).</p>
+      </div>
+      <div class="card">
+        <h3>Сценарий 3: Disk 97% Storm</h3>
+        <p>Переполнение <code>/var/log/journal</code> (iowait 28.5%) → диагностика <code>df/du</code> → HITL <code>journalctl --vacuum-size=200M</code> → освобождение места до 48%.</p>
+      </div>
+    </div>
+    <div class="card accent-green">
+      <h3>Автотесты качества (pytest: 10 passed, 0 warnings)</h3>
+      <p>Автоматически верифицируются: блокировка опасных SSH-команд и инъекций, запрет чтения <code>Secret</code> в K8s, маскирование 5 типов секретов, сжатие лог-штормов, MCP JSON-RPC 2.0 и сквозной FastAPI/SSE + HITL цикл.</p>
+    </div>
+  </div>
+  <div class="footer"><span>Воспроизводимость и верификация</span><span>08</span></div>
+</section>
+
+<!-- Slide 9 -->
+<section class="slide">
+  <div class="slide-hdr">
+    <span class="kicker">Потенциал внедрения и развитие</span>
+    <span class="page-num">09 / 09</span>
+  </div>
+  <div>
+    <h2>Применение в корпоративном секторе РФ и дорожная карта</h2>
+    <div class="grid-2">
+      <div class="card accent-cyan">
+        <h3>Почему бизнес и ИТ-отделы внедряют SentinelOps</h3>
+        <ul>
+          <li><strong>Суверенность и ИБ:</strong> работает полностью внутри периметра (vLLM / Ollama / локальный Qwen/DeepSeek) без передачи логов в публичные облака.</li>
+          <li><strong>Совместимость с отечественным ПО:</strong> Ansible-роль провижининга рассчитана на Linux-дистрибутивы (включая Альт, РЕД ОС, Astra Linux) и популярные в РФ стеки (Zabbix, VictoriaMetrics, Docker Swarm, K8s).</li>
+          <li><strong>Быстрый старт:</strong> запуск в 1 команду через Docker Compose или Kubernetes.</li>
+        </ul>
+      </div>
+      <div class="card accent-green">
+        <h3>Следующие шаги развития (Roadmap)</h3>
+        <ul>
+          <li>Двусторонняя интеграция с ITSM (авто-создание тикетов и постмортемов в Jira / Kaiten / Wiki).</li>
+          <li>Расширение коннектора Zabbix 7.0 API и трассировок OpenTelemetry / Grafana Tempo.</li>
+          <li>Анализ трендов предсбойных аномалий (проактивный триаж до срабатывания критических порогов).</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div class="footer"><span>SentinelOps · Перспективы внедрения</span><span>09</span></div>
+</section>
+
+</body>
+</html>
