@@ -252,6 +252,7 @@ class DynamicMetaAdvisor:
         )
 
         # Ask LLM Meta-Orchestrator to generate live situation-specific interactive recommendations
+        llm_tokens_used = 0
         if self.llm.settings.llm_provider in ("opencode", "openai_compat"):
             sys_p = (
                 "You are SentinelOps RootMetaOrchestrator. Based strictly on the real telemetry findings and causal ranking, "
@@ -265,6 +266,7 @@ class DynamicMetaAdvisor:
                 f"Specialists findings: {json.dumps([s.findings for s in specialist_results], ensure_ascii=False)}"
             )
             resp = self.llm.complete_json(sys_p, usr_p, fallback_payload={"next_actions": fallback_actions}, timeout_sec=20)
+            llm_tokens_used = int(resp.tokens_used or 0)
             raw_actions = (resp.raw_json or {}).get("next_actions")
             if isinstance(raw_actions, list) and len(raw_actions) >= 2:
                 next_actions = raw_actions[:4]
@@ -281,4 +283,5 @@ class DynamicMetaAdvisor:
             "next_actions": next_actions,
             "synthesis_source": source,
             "specialists_invoked": [s.agent_name for s in specialist_results],
+            "llm_tokens_used": llm_tokens_used,
         }

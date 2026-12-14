@@ -17,6 +17,9 @@ let activeThreadId = null;
 let activeIncidentId = null;
 let activeEventSource = null;
 let activeInfraKind = 'all';
+let sessionContextLimit = 32768;
+let agentStepBudget = 4096;
+let lastAgentTokens = {};
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -88,6 +91,29 @@ function switchView(viewId) {
 }
 
 /* === Interactive Agent Selector Pills (Turns Green on Click!) === */
+function updateContextMonitor(usedTokens, limitTokens) {
+  const limit = Math.max(1024, Number(limitTokens || sessionContextLimit || 32768));
+  const used = Math.max(0, Number(usedTokens || 0));
+  const remaining = Math.max(0, limit - used);
+  const remPct = Math.max(0, Math.min(100, Math.round((remaining / limit) * 100)));
+  const pctEl = document.getElementById('sidebarCtxPct');
+  const fillEl = document.getElementById('sidebarCtxFill');
+  const txtEl = document.getElementById('sidebarCtxText');
+  const stepEl = document.getElementById('sidebarStepBudget');
+  if (pctEl) {
+    pctEl.textContent = `${remPct}%`;
+    pctEl.style.color = remPct >= 40 ? 'var(--emerald)' : (remPct >= 15 ? 'var(--amber)' : 'var(--rose)');
+  }
+  if (fillEl) {
+    fillEl.style.width = `${remPct}%`;
+    fillEl.style.background = remPct >= 40
+      ? 'linear-gradient(90deg, var(--emerald), var(--cyan))'
+      : (remPct >= 15 ? 'var(--amber)' : 'var(--rose)');
+  }
+  if (txtEl) txtEl.textContent = `Осталось: ${remaining.toLocaleString('ru-RU')} / ${limit.toLocaleString('ru-RU')} tok`;
+  if (stepEl) stepEl.textContent = `≤ ${agentStepBudget.toLocaleString('ru-RU')} tok`;
+}
+
 function renderAgentPills(activeTraceAgents = null) {
   const row = document.getElementById('agentPillsRow');
   if (!row) return;
@@ -98,7 +124,14 @@ function renderAgentPills(activeTraceAgents = null) {
     const btn = el('button', 'agent-pill' + (isSel ? ' selected' : '') + (isRun ? ' running' : ''));
     btn.type = 'button';
     btn.title = ag.desc;
-    btn.textContent = (isSel ? '✓ ' : '') + ag.label;
+    btn.appendChild(document.createTextNode((isSel ? '✓ ' : '') + ag.label));
+    const tokInfo = lastAgentTokens[ag.id];
+    if (tokInfo) {
+      const llmTok = Number(tokInfo.llm_tokens || 0);
+      const dataTok = Number(tokInfo.data_tokens || 0);
+      const tokText = llmTok > 0 ? `${llmTok} LLM` : (dataTok > 0 ? `${dataTok} MCP` : '0 LLM');
+      btn.appendChild(el('span', 'agent-pill-tok', tokText));
+    }
     btn.onclick = () => {
       if (selectedAgents.has(ag.id)) {
         if (selectedAgents.size > 1) selectedAgents.delete(ag.id);
@@ -112,7 +145,7 @@ function renderAgentPills(activeTraceAgents = null) {
   const hint = document.getElementById('selectedAgentsHint');
   if (hint) {
     hint.textContent = selectedAgents.size === AGENTS_CATALOG.length
-      ? 'Активны все 8+1 агентов (Авто)'
+      ? 'Активны все 8+1 агентов (у каждого свой контекст)'
       : `Выбрано агентов: ${selectedAgents.size} (${Array.from(selectedAgents).slice(0, 3).join(', ')}...)`;
   }
 }
@@ -133,11 +166,15 @@ async function loadHealthAndOrgs() {
     document.getElementById('dot-am').className = 'dot ' + (probes.alertmanager ? 'up' : 'warn');
     document.getElementById('dot-tg').className = 'dot ' + (probes.telegram_hitl ? 'up' : 'warn');
 
+    sessionContextLimit = Number(cfg.session_context_limit || 32768);
+    agentStepBudget = Number(cfg.context_token_budget || 4096);
+    updateContextMonitor(0, sessionContextLimit);
+
     const sel = document.getElementById('chaosSelect');
     if (sel && sel.options.length === 0) {
       for (const sc of h.available_scenarios || []) {
         const opt = document.createElement('option');
-        opt.value = sc.key; opt.textContent = `${sc.key}: ${sc.target_host}`;
+        opt.value = sc.key; opt.textContent = sc.key;
         sel.appendChild(opt);
       }
     }
@@ -200,8 +237,6 @@ async function loadChatThreads() {
   const list = document.getElementById('chatThreadList');
   list.replaceChildren();
 
-  const totalSaved = (incData.incidents || []).reduce((acc, i) => acc + (i.tokens_saved || 0), 0);
-  document.getElementById('sidebarSavedTok').textContent = totalSaved ? `-${totalSaved} tok` : '—';
   document.getElementById('sidebarPendingHitl').textContent = String((incData.pending_approvals || []).length);
 
   for (const th of thData.threads || []) {
@@ -246,6 +281,9 @@ async function startNewChat() {
     }),
   });
   activeThreadId = res.thread.id;
+  lastAgentTokens = {};
+  renderAgentPills();
+  updateContextMonitor(0, res.thread.context_limit || sessionContextLimit);
   await loadChatThreads();
   renderChatMessages([]);
 }
@@ -255,7 +293,17 @@ async function selectChatThread(threadId) {
   activeThreadId = threadId;
   const data = await fetchJSON(`/api/v3/chat/threads/${threadId}`);
   const th = data.thread;
-  renderChatMessages(th.messages || []);
+  const msgs = th.messages || [];
+  let latestTokens = {};
+  for (const m of msgs) {
+    if (m.role === 'assistant' && m.agent_tokens && Object.keys(m.agent_tokens).length) {
+      latestTokens = m.agent_tokens;
+    }
+  }
+  lastAgentTokens = latestTokens;
+  renderAgentPills();
+  updateContextMonitor(th.tokens_used || 0, th.context_limit || sessionContextLimit);
+  renderChatMessages(msgs);
   for (const elItem of document.querySelectorAll('.thread-item')) {
     elItem.classList.remove('active');
   }
@@ -290,13 +338,31 @@ async function renderChatMessages(messages) {
     } else {
       const b = el('div', 'chat-bubble assistant');
       const roleBar = el('div', 'bubble-role');
-      roleBar.appendChild(el('span', null, `SentinelOps 8+1 · Экономия -${m.tokens_saved || 0} tok`));
+      const usedTurn = Number(m.tokens_used || 0);
+      roleBar.appendChild(el('span', null, `SentinelOps 8+1 · Потрачено ${usedTurn} LLM tok (окно агента ≤${agentStepBudget})`));
       if (m.incident_id) {
         const linkBtn = el('button', 'mini-btn', `Инцидент ${m.incident_id}`);
         linkBtn.onclick = () => { switchView('incidents'); selectIncident(m.incident_id); };
         roleBar.appendChild(linkBtn);
       }
       b.appendChild(roleBar);
+
+      if (m.agent_tokens && Object.keys(m.agent_tokens).length) {
+        const tokDet = el('details', 'step-card');
+        tokDet.appendChild(el('summary', null, `📊 Расход токенов по каждому из 8+1 агентов (изолированные окна · всего ${usedTurn} LLM tok)`));
+        const grid = el('div', 'agent-tok-grid');
+        for (const [agName, stats] of Object.entries(m.agent_tokens)) {
+          const cardTok = el('div', 'agent-tok-chip');
+          cardTok.appendChild(el('strong', null, agName));
+          const llmT = Number(stats.llm_tokens || 0);
+          const dataT = Number(stats.data_tokens || 0);
+          const desc = llmT > 0 ? `${llmT} LLM tok / ${stats.limit || agentStepBudget}` : `0 LLM · ${dataT} tok (${stats.mode || 'RO'})`;
+          cardTok.appendChild(el('span', 'agent-tok-val', desc));
+          grid.appendChild(cardTok);
+        }
+        tokDet.appendChild(grid);
+        b.appendChild(tokDet);
+      }
 
       if ((m.tool_calls || []).length) {
         const det = el('details', 'step-card');

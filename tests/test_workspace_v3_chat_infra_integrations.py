@@ -170,6 +170,13 @@ def test_chatgpt_style_multiturn_chat_and_finalize(tmp_path) -> None:
     sync_data = r_send_sync.json()
     assert sync_data["user_message"]["role"] == "user"
     assert sync_data["assistant_message"]["role"] == "assistant"
+    assert sync_data["assistant_message"]["tokens_used"] > 0
+    ag_tok = sync_data["assistant_message"]["agent_tokens"]
+    assert "InvestigatorAgent" in ag_tok
+    assert "RootMetaOrchestrator" in ag_tok
+    assert ag_tok["TriagePlanner"]["llm_tokens"] == 0
+    assert sync_data["thread"]["context_limit"] == 32768
+    assert sync_data["thread"]["context_remaining"] == 32768 - sync_data["thread"]["tokens_used"]
     assert sync_data["incident"]["status"] in ("completed", "awaiting_approval")
     # Verify org infrastructure context was automatically attached to incident description
     assert "Organization: RM Cloud Lab" in sync_data["incident"]["description"]

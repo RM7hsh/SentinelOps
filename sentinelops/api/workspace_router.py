@@ -322,19 +322,27 @@ def build_workspace_router(
             }
 
         completed_inc = orchestrator.run_investigation(inc["id"])
+        meta_detail: Dict[str, Any] = {}
+        for s in (completed_inc.get("steps") or []):
+            if s.get("agent_name") == "CausalCorrelatorAgent" and isinstance(s.get("detail"), dict):
+                meta_detail = s["detail"]
         assistant_msg = store.add_chat_message(
             thread_id=thread_id,
             role="assistant",
             content=completed_inc.get("rca_markdown") or "Расследование завершено.",
             incident_id=inc["id"],
             selected_agents=req.selected_agents,
+            next_actions=meta_detail.get("next_actions") or [],
             tokens_saved=int(completed_inc.get("tokens_saved") or 0),
+            tokens_used=int(completed_inc.get("tokens_used") or 0),
+            agent_tokens=meta_detail.get("agent_tokens") or {},
         )
         return {
             "thread_id": thread_id,
             "user_message": user_msg,
             "assistant_message": assistant_msg,
             "incident": completed_inc,
+            "thread": store.get_chat_thread(thread_id),
         }
 
     @router.post("/chat/threads/{thread_id}/finalize")
@@ -354,9 +362,13 @@ def build_workspace_router(
             for s in (inc.get("steps") or [])
         ]
         next_actions: List[Dict[str, Any]] = []
+        agent_tokens: Dict[str, Any] = {}
         for s in (inc.get("steps") or []):
-            if s.get("agent_name") == "CausalCorrelatorAgent" and isinstance((s.get("detail") or {}).get("next_actions"), list):
-                next_actions = s["detail"]["next_actions"]
+            if s.get("agent_name") == "CausalCorrelatorAgent" and isinstance(s.get("detail"), dict):
+                if isinstance(s["detail"].get("next_actions"), list):
+                    next_actions = s["detail"]["next_actions"]
+                if isinstance(s["detail"].get("agent_tokens"), dict):
+                    agent_tokens = s["detail"]["agent_tokens"]
         msg = store.add_chat_message(
             thread_id=thread_id,
             role="assistant",
@@ -365,6 +377,8 @@ def build_workspace_router(
             tool_calls=tool_calls,
             next_actions=next_actions,
             tokens_saved=int(inc.get("tokens_saved") or 0),
+            tokens_used=int(inc.get("tokens_used") or 0),
+            agent_tokens=agent_tokens,
         )
         return {"message": msg, "thread": store.get_chat_thread(thread_id)}
 

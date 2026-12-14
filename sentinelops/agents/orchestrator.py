@@ -14,6 +14,7 @@ from sentinelops.agents.verifier import VerifierAgent
 from sentinelops.chaos.lab_simulator import ChaosLabState
 from sentinelops.config import Settings
 from sentinelops.db import Database
+from sentinelops.llm.context_budget import estimate_tokens
 from sentinelops.llm.router import MultiLLMRouter
 from sentinelops.mcp.protocol import MCPRegistry
 from sentinelops.security.policy import SecurityPolicyEngine
@@ -156,6 +157,22 @@ class SentinelOrchestrator:
             specialist_results=specialist_results,
             existing_suggestions=inv.suggestions,
         )
+        meta_llm_tok = int(meta_bundle.get("llm_tokens_used") or 0)
+        step_budget = int(self.settings.context_token_budget or 4096)
+        agent_tokens: Dict[str, Any] = {
+            "RootMetaOrchestrator": {"llm_tokens": meta_llm_tok, "data_tokens": 0, "limit": step_budget, "mode": "Meta/NBA LLM"},
+            "TriagePlanner": {"llm_tokens": 0, "data_tokens": int(plan.token_budget_stats.get("scoped_tokens", 0)), "limit": step_budget, "mode": "Скоупинг MCP"},
+        }
+        for sp in specialist_results:
+            sp_tok = estimate_tokens(json.dumps(sp.tool_calls, ensure_ascii=False))
+            agent_tokens[sp.agent_name] = {"llm_tokens": 0, "data_tokens": sp_tok, "limit": step_budget, "mode": "MCP RO"}
+        agent_tokens["InvestigatorAgent"] = {"llm_tokens": int(inv.tokens_used), "data_tokens": 0, "limit": step_budget, "mode": "ReAct LLM"}
+        agent_tokens["CausalCorrelatorAgent"] = {"llm_tokens": 0, "data_tokens": 0, "limit": step_budget, "mode": "L1-L6 DAG"}
+        agent_tokens["GuardrailAgent"] = {"llm_tokens": 0, "data_tokens": 0, "limit": step_budget, "mode": "AST/HITL"}
+        agent_tokens["VerifierAgent"] = {"llm_tokens": 0, "data_tokens": 0, "limit": step_budget, "mode": "Post-Check"}
+        meta_bundle["agent_tokens"] = agent_tokens
+        total_llm_tokens = int(inv.tokens_used) + meta_llm_tok
+
         emit_and_store(
             "step",
             {
@@ -233,7 +250,7 @@ class SentinelOrchestrator:
             status=final_status,
             confidence=inv.confidence,
             mttr_seconds=mttr,
-            tokens_used=inv.tokens_used,
+            tokens_used=total_llm_tokens,
             tokens_saved=plan.token_budget_stats["tokens_saved"],
             secrets_redacted=inv.secrets_redacted + extra_redacted,
             rca_markdown=rca_md,

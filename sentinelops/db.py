@@ -162,6 +162,8 @@ class Database:
                     tool_calls_json TEXT DEFAULT '[]',
                     next_actions_json TEXT DEFAULT '[]',
                     tokens_saved INTEGER DEFAULT 0,
+                    tokens_used INTEGER DEFAULT 0,
+                    agent_tokens_json TEXT DEFAULT '{}',
                     created_at TEXT NOT NULL,
                     FOREIGN KEY (thread_id) REFERENCES chat_threads(id) ON DELETE CASCADE
                 );
@@ -176,6 +178,11 @@ class Database:
                 conn.execute("ALTER TABLE incidents ADD COLUMN org_id TEXT DEFAULT 'org-default'")
             if "selected_agents_json" not in cols:
                 conn.execute("ALTER TABLE incidents ADD COLUMN selected_agents_json TEXT DEFAULT '[]'")
+            msg_cols = {r[1] for r in conn.execute("PRAGMA table_info(chat_messages)").fetchall()}
+            if "tokens_used" not in msg_cols:
+                conn.execute("ALTER TABLE chat_messages ADD COLUMN tokens_used INTEGER DEFAULT 0")
+            if "agent_tokens_json" not in msg_cols:
+                conn.execute("ALTER TABLE chat_messages ADD COLUMN agent_tokens_json TEXT DEFAULT '{}'")
 
     def create_incident(
         self,

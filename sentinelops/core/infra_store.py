@@ -364,13 +364,21 @@ class InfraAndChatStore:
                 (thread_id,),
             ).fetchall()
         parsed_msgs = []
+        total_used = 0
         for m in msgs:
             d = dict(m)
             d["selected_agents"] = json.loads(d.pop("selected_agents_json", "[]") or "[]")
             d["tool_calls"] = json.loads(d.pop("tool_calls_json", "[]") or "[]")
             d["next_actions"] = json.loads(d.pop("next_actions_json", "[]") or "[]")
+            d["agent_tokens"] = json.loads(d.pop("agent_tokens_json", "{}") or "{}")
+            d["tokens_used"] = int(d.get("tokens_used") or 0)
+            total_used += d["tokens_used"]
             parsed_msgs.append(d)
+        limit = int(self.settings.session_context_limit or 32768)
         thread["messages"] = parsed_msgs
+        thread["tokens_used"] = total_used
+        thread["context_limit"] = limit
+        thread["context_remaining"] = max(0, limit - total_used)
         return thread
 
     def add_chat_message(
@@ -383,6 +391,8 @@ class InfraAndChatStore:
         tool_calls: Optional[List[Dict[str, Any]]] = None,
         next_actions: Optional[List[Dict[str, Any]]] = None,
         tokens_saved: int = 0,
+        tokens_used: int = 0,
+        agent_tokens: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         mid = f"msg-{uuid.uuid4().hex[:10]}"
         now = utc_now_iso()
@@ -391,8 +401,8 @@ class InfraAndChatStore:
                 """
                 INSERT INTO chat_messages (
                     id, thread_id, role, content, incident_id, selected_agents_json,
-                    tool_calls_json, next_actions_json, tokens_saved, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    tool_calls_json, next_actions_json, tokens_saved, tokens_used, agent_tokens_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     mid,
@@ -404,11 +414,23 @@ class InfraAndChatStore:
                     json.dumps(tool_calls or [], ensure_ascii=False),
                     json.dumps(next_actions or [], ensure_ascii=False),
                     tokens_saved,
+                    int(tokens_used or 0),
+                    json.dumps(agent_tokens or {}, ensure_ascii=False),
                     now,
                 ),
             )
             conn.execute("UPDATE chat_threads SET updated_at = ? WHERE id = ?", (now, thread_id))
-        return {"id": mid, "thread_id": thread_id, "role": role, "content": content, "incident_id": incident_id, "created_at": now}
+        return {
+            "id": mid,
+            "thread_id": thread_id,
+            "role": role,
+            "content": content,
+            "incident_id": incident_id,
+            "tokens_used": int(tokens_used or 0),
+            "tokens_saved": tokens_saved,
+            "agent_tokens": agent_tokens or {},
+            "created_at": now,
+        }
 
     def delete_chat_thread(self, thread_id: str) -> bool:
         with self.db.connect() as conn:

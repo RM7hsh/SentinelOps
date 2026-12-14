@@ -30,7 +30,7 @@
     <div class="chaos-bar">
       <button class="chaos-btn" type="button" onclick="triggerChaos('oom_leak')">⚡ OOM</button>
       <button class="chaos-btn" type="button" onclick="triggerChaos('k8s_crashloop_db')">⚡ K8s 503</button>
-      <select id="chaosSelect" style="width:145px; padding:4px 7px; font-size:11.5px;"></select>
+      <select id="chaosSelect" style="width:128px; padding:4px 7px; font-size:11.5px;"></select>
       <button class="chaos-btn" type="button" onclick="triggerChaos()">⚡ Chaos</button>
     </div>
   </header>
@@ -58,7 +58,15 @@
       </div>
 
       <div class="sidebar-footer">
-        <div class="kpi-mini"><span>Экономия контекста</span><strong id="sidebarSavedTok" style="color:var(--emerald);">—</strong></div>
+        <div class="ctx-monitor">
+          <div class="kpi-mini">
+            <span>Монитор контекста</span>
+            <strong id="sidebarCtxPct" style="color:var(--emerald);">100%</strong>
+          </div>
+          <div class="ctx-track"><div id="sidebarCtxFill" class="ctx-fill" style="width:100%;"></div></div>
+          <div class="ctx-sub" id="sidebarCtxText">Осталось: 32 768 / 32 768 tok</div>
+          <div class="kpi-mini" style="margin-top:4px;"><span>Бюджет на агента</span><strong id="sidebarStepBudget">≤ 4 096 tok</strong></div>
+        </div>
         <div class="kpi-mini"><span>Ожидает HITL</span><strong id="sidebarPendingHitl" style="color:var(--amber);">0</strong></div>
       </div>
     </nav>
