@@ -8,8 +8,8 @@
 
 1. **8+1 Hierarchical Meta-Orchestrator (`RootMetaOrchestrator` + 8 Specialized Agents)**:
    - Interactive agent toggle pills in the Web Console let operators selectively enable/disable domain specialists (`TriagePlanner`, `ObservabilitySpecialist`, `LinuxKernelSpecialist`, `K8sNetSpecialist`, `InvestigatorAgent` ReAct with DeepSeek, `CausalCorrelatorAgent`, `GuardrailAgent`, `VerifierAgent`).
-   - **Token Compression (`-96%` to `-98%`)**: `ContextBudgetManager` routes investigations through **domain-scoped MCP JSON-RPC 2.0 tools**, reducing initial prompt consumption from ~60,000 tokens to 1,100–2,400 tokens.
-   - **Dynamic Next-Best-Actions & Anti-Hallucination Grounding**: Generates clickable follow-up diagnostic actions from live telemetry and verifies post-fix recovery via `VerifierAgent`.
+   - **Token Compression (`-96%` to `-98%`)**: `ContextBudgetManager` routes investigations through **domain-scoped MCP JSON-RPC 2.0 tools**, reducing initial prompt consumption from a computed monolithic baseline (`58,686` tokens across schemas + uncompacted logs) to 1,100–2,400 tokens.
+   - **Strict Read-Only SRE Mode & Anti-Hallucination Grounding**: Standard investigations stay strictly Read-Only (`0` unsolicited mutations / HITL prompts unless remediation is requested or a Chaos scenario is active), cite PID/RSS/CRD/log evidence, and verify Chaos recovery via `VerifierAgent`.
 2. **ChatGPT / Claude / Grafana-Style App Shell (`💬 AI Чат` + Multi-View Sidebar)**:
    - Persistent multi-turn SRE conversation threads stored in SQLite WAL with collapsible MCP tool-call drawers, inline Human-in-the-Loop (HITL) approval buttons, and automatic org infrastructure context injection.
 3. **Multi-Organization Infrastructure & VLAN Knowledge Graph (`🗺️ Инфраструктура и VLAN`)**:
@@ -19,7 +19,7 @@
    - Configure, hot-reload, and 1-click probe **VictoriaMetrics, VictoriaLogs, Alertmanager, Zabbix 6.4/7.0, NetBox, Kubernetes RBAC, SSH `sentinel-ro`, Telegram HITL, and LLM Engine** (`DeepSeek` / `Ollama` / `vLLM`) directly from the Web UI with server-side secret masking.
 5. **Zero-Trust Security by Design (FSTEC-239 & CIS Aligned)**:
    - Unprivileged **`sentinel-ro`** OS accounts (`sudoers` whitelisted to read-only diagnostic commands, no root SSH).
-   - Kubernetes **`sentinel-ro` ClusterRole** omits `secrets`, `pods/exec`, and write verbs (`403 Forbidden` verified).
+   - Kubernetes **`sentinel-ro` ClusterRole + scoped `rook-ceph` Role** reads CRDs (`cephclusters`, `httproutes`, `validatingpolicies`) and allows whitelisted read-only `ceph` diagnostics (`status`, `health detail`, `osd tree`, `df`, `crash ls`) in `rook-ceph-tools` only, while blocking general `pods/exec` and all `secrets` (`403 Forbidden`).
    - Dual-pass **`SecretRedactor`** + AST Command Policy Gate + Human-in-the-Loop approval via Web Console or **Telegram Bot** (`SENTINEL_TELEGRAM_CONNECT_IP` SNI bypass).
 
 ---
@@ -49,7 +49,7 @@ curl -fsS http://127.0.0.1:8088/api/health
 curl -fsS http://127.0.0.1:8088/api/v3/orgs
 ```
 
-Run full automated verification locally (`243` tests):
+Run full automated verification locally (`248` tests):
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
