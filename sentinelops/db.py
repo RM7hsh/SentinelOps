@@ -102,8 +102,80 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_steps_inc ON agent_steps(incident_id, created_at);
                 CREATE INDEX IF NOT EXISTS idx_appr_inc ON pending_approvals(incident_id, status);
                 CREATE INDEX IF NOT EXISTS idx_audit_inc ON security_audit(incident_id, created_at);
+
+                CREATE TABLE IF NOT EXISTS infra_organizations (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    slug TEXT NOT NULL,
+                    description TEXT DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS infra_assets (
+                    id TEXT PRIMARY KEY,
+                    org_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    address TEXT DEFAULT '',
+                    cidr TEXT DEFAULT '',
+                    vlan_id TEXT DEFAULT '',
+                    parent_cluster TEXT DEFAULT '',
+                    os_platform TEXT DEFAULT '',
+                    role TEXT DEFAULT '',
+                    status TEXT DEFAULT 'active',
+                    dependencies_json TEXT DEFAULT '[]',
+                    metadata_json TEXT DEFAULT '{}',
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS integration_configs (
+                    key TEXT PRIMARY KEY,
+                    label TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    endpoint_url TEXT DEFAULT '',
+                    username TEXT DEFAULT '',
+                    secret_value TEXT DEFAULT '',
+                    enabled INTEGER DEFAULT 0,
+                    extra_json TEXT DEFAULT '{}',
+                    last_probe_ok INTEGER DEFAULT 0,
+                    last_probe_detail TEXT DEFAULT '',
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS chat_threads (
+                    id TEXT PRIMARY KEY,
+                    org_id TEXT NOT NULL DEFAULT 'org-default',
+                    title TEXT NOT NULL,
+                    target_host TEXT DEFAULT '',
+                    selected_agents_json TEXT DEFAULT '[]',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS chat_messages (
+                    id TEXT PRIMARY KEY,
+                    thread_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    incident_id TEXT DEFAULT '',
+                    selected_agents_json TEXT DEFAULT '[]',
+                    tool_calls_json TEXT DEFAULT '[]',
+                    next_actions_json TEXT DEFAULT '[]',
+                    tokens_saved INTEGER DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (thread_id) REFERENCES chat_threads(id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_assets_org ON infra_assets(org_id, kind);
+                CREATE INDEX IF NOT EXISTS idx_chat_msg ON chat_messages(thread_id, created_at);
                 """
             )
+            # Safe additive migrations for incidents table
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(incidents)").fetchall()}
+            if "org_id" not in cols:
+                conn.execute("ALTER TABLE incidents ADD COLUMN org_id TEXT DEFAULT 'org-default'")
+            if "selected_agents_json" not in cols:
+                conn.execute("ALTER TABLE incidents ADD COLUMN selected_agents_json TEXT DEFAULT '[]'")
 
     def create_incident(
         self,
@@ -113,18 +185,21 @@ class Database:
         severity: str = "high",
         target_host: str = "",
         domain: str = "general",
+        org_id: str = "org-default",
+        selected_agents: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         inc_id = f"inc-{uuid.uuid4().hex[:10]}"
         now = utc_now_iso()
+        sel_json = json.dumps(selected_agents or [], ensure_ascii=False)
         with self.connect() as conn:
             conn.execute(
                 """
                 INSERT INTO incidents (
                     id, title, description, source, severity, target_host, domain,
-                    status, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
+                    org_id, selected_agents_json, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
                 """,
-                (inc_id, title, description, source, severity, target_host, domain, now, now),
+                (inc_id, title, description, source, severity, target_host, domain, org_id, sel_json, now, now),
             )
         return self.get_incident(inc_id)  # type: ignore[return-value]
 

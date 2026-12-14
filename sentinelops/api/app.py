@@ -23,6 +23,7 @@ from sentinelops.analytics.slo import SLOBurnRateCalculator
 from sentinelops.agents.orchestrator import SentinelOrchestrator
 from sentinelops.chaos.lab_simulator import SCENARIOS, ChaosLabState
 from sentinelops.config import Settings
+from sentinelops.core.infra_store import InfraAndChatStore
 from sentinelops.db import Database
 from sentinelops.integrations.nextcloud_talk import NextcloudTalkNotifier
 from sentinelops.integrations.telegram_bot import TelegramHITLBot
@@ -33,6 +34,7 @@ from sentinelops.integrations.webhooks import (
 )
 from sentinelops.mcp.tools import BUILTIN_RUNBOOKS, build_mcp_registry
 from sentinelops.api.diagnostics_router import build_diagnostics_router
+from sentinelops.api.workspace_router import build_workspace_router
 from sentinelops.security.audit_report import SecurityPostureReporter
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -44,6 +46,8 @@ class CreateIncidentRequest(BaseModel):
     target_host: str = ""
     severity: str = "high"
     auto_investigate: bool = True
+    org_id: str = "org-default"
+    selected_agents: List[str] = []
 
 
 class ChaosInjectRequest(BaseModel):
@@ -75,6 +79,7 @@ def _probe_http(url: str) -> bool:
 def create_app(settings: Optional[Settings] = None) -> FastAPI:
     cfg = settings or Settings()
     db = Database(cfg.db_path)
+    store = InfraAndChatStore(db, cfg)
     chaos = ChaosLabState()
     registry = build_mcp_registry(cfg, db, chaos)
     tg_bot = TelegramHITLBot(
@@ -153,12 +158,16 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
     @app.post("/api/incidents")
     def create_incident(req: CreateIncidentRequest) -> Dict[str, Any]:
+        infra_ctx = store.build_agent_context_summary(target_host=req.target_host, org_id=req.org_id)
+        desc = f"{req.description}\n\n[Org Infrastructure Context]\n{infra_ctx}".strip() if infra_ctx else req.description
         inc = db.create_incident(
             title=req.title,
-            description=req.description,
+            description=desc,
             target_host=req.target_host,
             severity=req.severity,
             source="manual",
+            org_id=req.org_id,
+            selected_agents=req.selected_agents,
         )
         if req.auto_investigate:
             inc = orchestrator.run_investigation(inc["id"])
@@ -397,6 +406,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         return res or {"ok": True}
 
     app.include_router(build_diagnostics_router(cfg, db))
+    app.include_router(build_workspace_router(cfg, db, store, registry, orchestrator, tg_bot))
 
     return app
 

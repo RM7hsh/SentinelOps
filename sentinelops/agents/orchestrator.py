@@ -106,13 +106,20 @@ class SentinelOrchestrator:
             },
         )
 
-        # Phase 1.5: Parallel Domain Specialist Swarm
+        # Phase 1.5: Parallel Domain Specialist Swarm (respects optional selected_agents filter)
+        selected_raw = inc.get("selected_agents_json")
+        selected_agents = json.loads(selected_raw) if isinstance(selected_raw, str) and selected_raw else []
         specialist_results = self.swarm.gather_parallel(
             incident_id=incident_id,
             host=plan.target_host,
             domains=plan.selected_mcp_domains,
             symptom_text=f"{inc['title']} {inc['description']}",
         )
+        if selected_agents:
+            allow_set = set(selected_agents)
+            filtered = [sp for sp in specialist_results if sp.agent_name in allow_set]
+            if filtered:
+                specialist_results = filtered
         extra_redacted = 0
         for sp in specialist_results:
             extra_redacted += sp.secrets_redacted
