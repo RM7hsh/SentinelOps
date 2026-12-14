@@ -21,8 +21,23 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
     verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
   - apiGroups: ["networking.k8s.io", "gateway.networking.k8s.io"]
     resources: ["ingresses", "gateways", "httproutes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["ceph.rook.io"]
+    resources: ["cephclusters", "cephblockpools", "cephfilesystems"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["policies.kyverno.io"]
+    resources: ["validatingpolicies", "clusterpolicies", "policies"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["cilium.io"]
+    resources: ["ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies", "ciliumendpoints"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["metrics.k8s.io"]
     resources: ["nodes", "pods"]
@@ -39,4 +54,32 @@ subjects:
 roleRef:
   kind: ClusterRole
   name: sentinel-ro-reader
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sentinel-ro-rook-ceph-exec
+  namespace: rook-ceph
+rules:
+  # Scoped solely to rook-ceph namespace for read-only ceph toolbox status checks (no secrets)
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sentinel-ro-rook-ceph-exec-binding
+  namespace: rook-ceph
+subjects:
+  - kind: ServiceAccount
+    name: sentinel-ro
+    namespace: sentinelops
+roleRef:
+  kind: Role
+  name: sentinel-ro-rook-ceph-exec
   apiGroup: rbac.authorization.k8s.io

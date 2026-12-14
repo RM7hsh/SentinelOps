@@ -8,10 +8,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY pyproject.toml .
 COPY sentinelops ./sentinelops
+COPY tests ./tests
+COPY deploy ./deploy
 COPY docs/runbooks ./docs/runbooks
 
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir .
+    pip install --no-cache-dir ".[dev]"
 
 RUN useradd -u 1000 -m -s /bin/bash sentinel && \
     mkdir -p /app/data /app/secrets && chown -R sentinel:sentinel /app

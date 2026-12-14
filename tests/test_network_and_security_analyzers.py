@@ -107,7 +107,7 @@ def test_gitops_correlator_k8s_workloads_and_systemd_deep() -> None:
 def test_predictive_scheduler_runs_cycle_against_mock(tmp_path: Path) -> None:
     srv, base_url = start_mock_server()
     try:
-        cfg = Settings(vm_url=base_url, db_path=str(tmp_path / "sched.db"))
+        cfg = Settings(vm_url=base_url, db_path=str(tmp_path / "sched.db"), llm_provider="replay")
         bus = EventBus()
         sched = PredictiveScheduler(cfg, bus, interval_seconds=60)
         res = sched.run_once()

@@ -24,6 +24,9 @@ dev = [
 [project.scripts]
 sentinelctl = "sentinelops.cli.main:main"
 
+[tool.setuptools.packages.find]
+include = ["sentinelops*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

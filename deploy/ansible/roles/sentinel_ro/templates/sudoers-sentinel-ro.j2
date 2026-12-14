@@ -10,4 +10,12 @@ Defaults:{{ sentinel_ro_user }} !requiretty
   /usr/bin/systemctl status *, \
   /usr/bin/systemctl is-active *, \
   /usr/bin/systemctl is-failed *, \
-  /usr/bin/systemctl list-units *
+  /usr/bin/systemctl list-units *, \
+  /usr/bin/du, \
+  /usr/bin/du *, \
+  /usr/bin/ps, \
+  /usr/bin/ps *, \
+  /usr/bin/docker ps*, \
+  /usr/bin/docker stats*, \
+  /usr/bin/docker inspect*, \
+  /usr/bin/docker logs*

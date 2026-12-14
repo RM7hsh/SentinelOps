@@ -188,9 +188,29 @@ class InfraAndChatStore:
         return out
 
     def upsert_asset(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        aid = str(payload.get("id") or f"ast-{uuid.uuid4().hex[:8]}")
+        aid = str(payload.get("id") or "")
+        org_id = str(payload.get("org_id", "org-default"))
+        kind = str(payload.get("kind", "server"))
+        address = str(payload.get("address", "")).strip()
+        addr_ip = address.split(":")[0] if ":" in address and not address.startswith("http") else address
         now = utc_now_iso()
         with self.db.connect() as conn:
+            # Deduplicate by (org_id, kind, IP/address) so auto-discovery updates existing assets cleanly
+            if addr_ip:
+                existing_rows = conn.execute(
+                    "SELECT id, address FROM infra_assets WHERE org_id = ? AND kind = ?",
+                    (org_id, kind),
+                ).fetchall()
+                for er in existing_rows:
+                    e_addr = str(er["address"] or "").strip()
+                    e_ip = e_addr.split(":")[0] if ":" in e_addr and not e_addr.startswith("http") else e_addr
+                    if e_ip and e_ip == addr_ip:
+                        if aid and aid != er["id"] and er["id"].startswith("ast-disc-"):
+                            continue
+                        aid = er["id"]
+                        break
+            if not aid:
+                aid = f"ast-{uuid.uuid4().hex[:8]}"
             conn.execute(
                 """
                 INSERT INTO infra_assets (
@@ -225,6 +245,26 @@ class InfraAndChatStore:
         row["dependencies"] = json.loads(row.pop("dependencies_json", "[]") or "[]")
         row["metadata"] = json.loads(row.pop("metadata_json", "{}") or "{}")
         return row
+
+    def deduplicate_assets(self, org_id: str = "org-default") -> int:
+        """Removes legacy duplicate auto-discovered server/asset entries sharing the same IP."""
+        removed = 0
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, kind, address FROM infra_assets WHERE org_id = ? ORDER BY CASE WHEN id LIKE 'ast-disc-%' THEN 1 ELSE 0 END, id ASC",
+                (org_id,),
+            ).fetchall()
+            seen = set()
+            for r in rows:
+                addr = str(r["address"] or "").strip()
+                ip = addr.split(":")[0] if ":" in addr and not addr.startswith("http") else addr
+                key = (r["kind"], ip) if ip else None
+                if key and key in seen:
+                    conn.execute("DELETE FROM infra_assets WHERE id = ?", (r["id"],))
+                    removed += 1
+                elif key:
+                    seen.add(key)
+        return removed
 
     def delete_asset(self, asset_id: str) -> bool:
         with self.db.connect() as conn:
@@ -342,9 +382,19 @@ class InfraAndChatStore:
             )
         return self.get_chat_thread(tid)  # type: ignore[return-value]
 
-    def list_chat_threads(self, limit: int = 30) -> List[Dict[str, Any]]:
+    def list_chat_threads(self, limit: int = 30, include_empty: bool = False) -> List[Dict[str, Any]]:
         with self.db.connect() as conn:
-            rows = conn.execute("SELECT * FROM chat_threads ORDER BY updated_at DESC, rowid DESC LIMIT ?", (limit,)).fetchall()
+            if include_empty:
+                rows = conn.execute("SELECT * FROM chat_threads ORDER BY updated_at DESC, rowid DESC LIMIT ?", (limit,)).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT t.* FROM chat_threads t
+                    WHERE EXISTS (SELECT 1 FROM chat_messages m WHERE m.thread_id = t.id)
+                    ORDER BY t.updated_at DESC, t.rowid DESC LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
         out = []
         for r in rows:
             d = dict(r)
@@ -365,16 +415,24 @@ class InfraAndChatStore:
             ).fetchall()
         parsed_msgs = []
         total_used = 0
-        for m in msgs:
-            d = dict(m)
-            d["selected_agents"] = json.loads(d.pop("selected_agents_json", "[]") or "[]")
-            d["tool_calls"] = json.loads(d.pop("tool_calls_json", "[]") or "[]")
-            d["next_actions"] = json.loads(d.pop("next_actions_json", "[]") or "[]")
-            d["agent_tokens"] = json.loads(d.pop("agent_tokens_json", "{}") or "{}")
-            d["tokens_used"] = int(d.get("tokens_used") or 0)
-            total_used += d["tokens_used"]
-            parsed_msgs.append(d)
-        limit = int(self.settings.session_context_limit or 32768)
+        with self.db.connect() as conn:
+            inc_tokens_map = {}
+            for m in msgs:
+                d = dict(m)
+                d["selected_agents"] = json.loads(d.pop("selected_agents_json", "[]") or "[]")
+                d["tool_calls"] = json.loads(d.pop("tool_calls_json", "[]") or "[]")
+                d["next_actions"] = json.loads(d.pop("next_actions_json", "[]") or "[]")
+                d["agent_tokens"] = json.loads(d.pop("agent_tokens_json", "{}") or "{}")
+                t_used = int(d.get("tokens_used") or 0)
+                if t_used == 0 and d.get("role") == "assistant" and d.get("incident_id"):
+                    if d["incident_id"] not in inc_tokens_map:
+                        ir = conn.execute("SELECT tokens_used FROM incidents WHERE id = ?", (d["incident_id"],)).fetchone()
+                        inc_tokens_map[d["incident_id"]] = int(ir[0] or 0) if ir else 0
+                    t_used = inc_tokens_map[d["incident_id"]]
+                d["tokens_used"] = t_used
+                total_used += t_used
+                parsed_msgs.append(d)
+        limit = int(self.settings.session_context_limit or 131072)
         thread["messages"] = parsed_msgs
         thread["tokens_used"] = total_used
         thread["context_limit"] = limit

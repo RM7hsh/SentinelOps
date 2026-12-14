@@ -9,7 +9,8 @@ import ssl
 import subprocess
 import time
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlencode
 
 import httpx
 
@@ -23,6 +24,51 @@ from sentinelops.connectors.zabbix import ZabbixConnector
 from sentinelops.db import Database
 from sentinelops.mcp.protocol import MCPRegistry, MCPTool
 from sentinelops.security.policy import SecurityPolicyEngine
+
+_LAB_HOST_IP_MAP: Dict[str, str] = {
+    "mgmt-01": "192.168.77.231",
+    "lb-01": "192.168.77.233",
+    "lb-02": "192.168.77.234",
+    "core-01": "192.168.77.236",
+    "nora-01": "192.168.77.237",
+    "git-01": "192.168.77.238",
+    "obs-01": "192.168.77.239",
+    "wiki-01": "192.168.77.240",
+    "k8s-cp-01": "192.168.77.241",
+    "k8s-cp-02": "192.168.77.242",
+    "k8s-cp-03": "192.168.77.243",
+    "k8s-w-01": "192.168.77.245",
+    "k8s-w-02": "192.168.77.246",
+    "k8s-w-03": "192.168.77.247",
+    "sentinel-01": "192.168.77.248",
+}
+_IP_TO_LAB_HOST: Dict[str, str] = {ip: name for name, ip in _LAB_HOST_IP_MAP.items()}
+
+
+def resolve_lab_ssh_host(raw_host: str, allowed_hosts: List[str]) -> Tuple[str, str, bool]:
+    """Resolves short/FQDN hostnames (obs-01 / k8s-w-02.lab.rm.se) to IP and validates allowlist."""
+    cleaned = (raw_host or "").strip()
+    short = cleaned.replace(".lab.rm.se", "").lower()
+    resolved_ip = _LAB_HOST_IP_MAP.get(short, cleaned)
+    canonical_name = _IP_TO_LAB_HOST.get(resolved_ip, short or cleaned)
+    if not allowed_hosts:
+        return resolved_ip, canonical_name, True
+    expanded_allowed = set()
+    for item in allowed_hosts:
+        tok = item.strip().lower()
+        tok_short = tok.replace(".lab.rm.se", "")
+        expanded_allowed.add(tok)
+        expanded_allowed.add(tok_short)
+        if tok_short in _LAB_HOST_IP_MAP:
+            expanded_allowed.add(_LAB_HOST_IP_MAP[tok_short])
+        if tok in _IP_TO_LAB_HOST:
+            expanded_allowed.add(_IP_TO_LAB_HOST[tok])
+    is_allowed = (
+        cleaned.lower() in expanded_allowed
+        or short in expanded_allowed
+        or resolved_ip.lower() in expanded_allowed
+    )
+    return resolved_ip, canonical_name, is_allowed
 
 
 BUILTIN_RUNBOOKS: Dict[str, Dict[str, Any]] = {
@@ -132,20 +178,20 @@ def build_mcp_registry(settings: Settings, db: Database, chaos: ChaosLabState) -
         if not decision.allowed:
             return {"ok": False, "blocked": True, "error": decision.reason}
 
-        # Check active or matching Chaos Lab fault first if host is simulated
-        sc = chaos.get_active_for_host(target_host) or chaos.find_scenario(target_host or query)
-        if target_host and target_host in ("telemetry-worker-01", "k8s-w-02") or (
-            sc and sc.target_host in chaos.active_faults
-        ):
-            if sc:
-                active = sc.target_host in chaos.active_faults
-                return {
-                    "ok": True,
-                    "source": "chaos-lab-metrics",
-                    "state": "FAULT_ACTIVE" if active else "RECOVERED",
-                    "query": query,
-                    "metrics": sc.metrics_active if active else sc.metrics_recovered,
-                }
+        # Use Chaos telemetry ONLY when host is currently in active Chaos fault or transient Chaos recovery
+        chaos_match = chaos.get_chaos_state_for_host(target_host)
+        if not chaos_match and target_host:
+            _, canon_host, _ = resolve_lab_ssh_host(target_host, [])
+            chaos_match = chaos.get_chaos_state_for_host(canon_host)
+        if chaos_match:
+            sc, active = chaos_match
+            return {
+                "ok": True,
+                "source": "chaos-lab-metrics",
+                "state": "FAULT_ACTIVE" if active else "RECOVERED",
+                "query": query,
+                "metrics": sc.metrics_active if active else sc.metrics_recovered,
+            }
 
         if not settings.vm_url:
             return {"ok": False, "error": "SENTINEL_VM_URL is not configured"}
@@ -168,18 +214,18 @@ def build_mcp_registry(settings: Settings, db: Database, chaos: ChaosLabState) -
         if not decision.allowed:
             return {"ok": False, "blocked": True, "error": decision.reason}
 
-        sc = chaos.get_active_for_host(target_host) or chaos.find_scenario(target_host or query)
-        if target_host and target_host in ("telemetry-worker-01", "k8s-w-02") or (
-            sc and sc.target_host in chaos.active_faults
-        ):
-            if sc:
-                active = sc.target_host in chaos.active_faults
-                return {
-                    "ok": True,
-                    "source": "chaos-lab-logs",
-                    "state": "FAULT_ACTIVE" if active else "RECOVERED",
-                    "lines": sc.logs_active if active else sc.logs_recovered,
-                }
+        chaos_match = chaos.get_chaos_state_for_host(target_host)
+        if not chaos_match and target_host:
+            _, canon_host, _ = resolve_lab_ssh_host(target_host, [])
+            chaos_match = chaos.get_chaos_state_for_host(canon_host)
+        if chaos_match:
+            sc, active = chaos_match
+            return {
+                "ok": True,
+                "source": "chaos-lab-logs",
+                "state": "FAULT_ACTIVE" if active else "RECOVERED",
+                "lines": sc.logs_active if active else sc.logs_recovered,
+            }
 
         if not settings.vlogs_url:
             return {"ok": False, "error": "SENTINEL_VLOGS_URL is not configured"}
@@ -244,32 +290,33 @@ def build_mcp_registry(settings: Settings, db: Database, chaos: ChaosLabState) -
                 "error": f"[SECURITY POLICY BLOCK] {decision.reason}",
             }
 
-        sc = chaos.get_active_for_host(host) or chaos.find_scenario(host)
-        if host in ("telemetry-worker-01", "k8s-w-02") or (sc and sc.target_host in chaos.active_faults):
-            if sc:
-                active = sc.target_host in chaos.active_faults
-                outputs = sc.ssh_outputs_active if active else sc.ssh_outputs_recovered
-                matched_out = None
-                for key, val in outputs.items():
-                    if command.startswith(key) or key in command:
-                        matched_out = val
-                        break
-                if matched_out is None:
-                    matched_out = next(iter(outputs.values()), "OK")
-                return {
-                    "ok": True,
-                    "host": host,
-                    "user": settings.ssh_user,
-                    "command": command,
-                    "stdout": matched_out,
-                    "source": "chaos-lab-ssh",
-                }
+        resolved_ip, canonical_host, host_allowed = resolve_lab_ssh_host(host, settings.ssh_allowed_hosts)
+        chaos_match = chaos.get_chaos_state_for_host(host) or chaos.get_chaos_state_for_host(canonical_host)
+        if chaos_match:
+            sc, active = chaos_match
+            outputs = sc.ssh_outputs_active if active else sc.ssh_outputs_recovered
+            matched_out = None
+            for key, val in outputs.items():
+                if command.startswith(key) or key in command:
+                    matched_out = val
+                    break
+            if matched_out is None:
+                matched_out = next(iter(outputs.values()), "OK")
+            return {
+                "ok": True,
+                "host": host,
+                "resolved_ip": resolved_ip,
+                "user": settings.ssh_user,
+                "command": command,
+                "stdout": matched_out,
+                "source": "chaos-lab-ssh",
+            }
 
-        if settings.ssh_allowed_hosts and host not in settings.ssh_allowed_hosts:
+        if not host or not host_allowed:
             return {
                 "ok": False,
                 "blocked": True,
-                "error": f"Host '{host}' is not in SENTINEL_SSH_ALLOWED_HOSTS",
+                "error": f"Host '{host}' (resolved '{resolved_ip}') is not in SENTINEL_SSH_ALLOWED_HOSTS",
             }
         if not settings.ssh_key_path:
             return {"ok": False, "error": "SENTINEL_SSH_KEY_PATH is not configured for live SSH"}
@@ -284,19 +331,21 @@ def build_mcp_registry(settings: Settings, db: Database, chaos: ChaosLabState) -
             f"ConnectTimeout={settings.ssh_timeout}",
             "-o",
             "StrictHostKeyChecking=accept-new",
-            f"{settings.ssh_user}@{host}",
+            f"{settings.ssh_user}@{resolved_ip}",
             command,
         ]
         try:
             proc = subprocess.run(ssh_cmd, capture_output=True, text=True, timeout=settings.ssh_timeout + 3)
             return {
                 "ok": proc.returncode == 0,
-                "host": host,
+                "host": canonical_host,
+                "resolved_ip": resolved_ip,
                 "user": settings.ssh_user,
                 "command": command,
                 "returncode": proc.returncode,
                 "stdout": proc.stdout.strip(),
                 "stderr": proc.stderr.strip(),
+                "source": "live-ssh-ro",
             }
         except Exception as exc:
             return {"ok": False, "error": f"SSH execution failed: {exc}"}
@@ -332,62 +381,258 @@ def build_mcp_registry(settings: Settings, db: Database, chaos: ChaosLabState) -
                 "error": f"[SECURITY POLICY BLOCK] {decision.reason}",
             }
 
-        sc = chaos.get_active_for_host("k8s-w-02") or chaos.find_scenario("k8s_crashloop_db")
-        if "k8s-w-02" in chaos.active_faults and sc:
-            return {"ok": True, "source": "chaos-lab-k8s", "data": sc.k8s_status_active}
-        if str(args.get("target_host", "")) == "k8s-w-02" and sc:
-            return {"ok": True, "source": "chaos-lab-k8s", "data": sc.k8s_status_recovered}
+        target_h = str(args.get("target_host", ""))
+        chaos_match = chaos.get_chaos_state_for_host(target_h)
+        if not chaos_match and target_h:
+            _, canon_h, _ = resolve_lab_ssh_host(target_h, [])
+            chaos_match = chaos.get_chaos_state_for_host(canon_h)
+        if chaos_match and (chaos_match[0].domain == "kubernetes" or chaos_match[0].k8s_status_active or not chaos_match[1]):
+            sc, active = chaos_match
+            return {
+                "ok": True,
+                "source": "chaos-lab-k8s",
+                "data": sc.k8s_status_active if active else (sc.k8s_status_recovered or {"status": "healthy"}),
+            }
 
         if settings.k8s_api_url and settings.k8s_token_file and Path(settings.k8s_token_file).is_file():
             try:
                 token = Path(settings.k8s_token_file).read_text(encoding="utf-8").strip()
-                verify_arg: Any = (
+                ssl_ctx: Optional[ssl.SSLContext] = (
                     ssl.create_default_context(cafile=settings.k8s_ca_file)
                     if settings.k8s_ca_file and Path(settings.k8s_ca_file).is_file()
-                    else False
+                    else None
                 )
-                verb = arg_list[0].lower()
-                resource = arg_list[1].lower() if len(arg_list) > 1 else "pods"
-                ns = None
-                if "-n" in arg_list:
-                    idx = arg_list.index("-n")
-                    if idx + 1 < len(arg_list):
-                        ns = arg_list[idx + 1]
+                verify_arg: Any = ssl_ctx if ssl_ctx is not None else False
 
-                if verb == "logs" and len(arg_list) >= 2:
-                    pod_name = arg_list[1].replace("pod/", "")
+                from sentinelops.security.policy import _extract_kubectl_verb_and_tail
+
+                verb, cleaned_args, tail_cmd = _extract_kubectl_verb_and_tail(arg_list)
+                ns = None
+                positional: List[str] = []
+                i = 0
+                head_args = cleaned_args[: cleaned_args.index("--")] if "--" in cleaned_args else cleaned_args
+                while i < len(head_args):
+                    tok = head_args[i]
+                    if tok in ("-n", "--namespace") and i + 1 < len(head_args):
+                        ns = head_args[i + 1]
+                        i += 2
+                        continue
+                    if tok in ("--context", "--kubeconfig", "-l", "--selector", "-o", "--output"):
+                        i += 2
+                        continue
+                    if tok.startswith("-"):
+                        i += 1
+                        continue
+                    positional.append(tok)
+                    i += 1
+
+                # positional[0] is verb; positional[1] is resource (or resource/name or pod name)
+                res_token = positional[1].lower() if len(positional) > 1 else "pods"
+                res_name = positional[2] if len(positional) > 2 else ""
+                if "/" in res_token and verb in ("get", "describe"):
+                    res_token, res_name = res_token.split("/", 1)
+
+                if verb == "logs" and res_token:
+                    pod_name = res_token.replace("pod/", "")
                     target_ns = ns or "default"
-                    url = f"{settings.k8s_api_url}/api/v1/namespaces/{target_ns}/pods/{pod_name}/log?tailLines=40"
+                    url = f"{settings.k8s_api_url}/api/v1/namespaces/{target_ns}/pods/{pod_name}/log?tailLines=50"
                     with httpx.Client(timeout=8.0, verify=verify_arg) as client:
                         r = client.get(url, headers={"Authorization": f"Bearer {token}"})
                     return {"ok": r.status_code == 200, "source": "k8s-rest-ro", "status": r.status_code, "stdout": r.text[:3500]}
 
+                if verb == "exec" and tail_cmd:
+                    import websockets.sync.client as ws_client
+
+                    target_ns = ns or "rook-ceph"
+                    # Resolve deploy/rook-ceph-tools -> running pod name
+                    pod_name = res_token.split("/")[-1]
+                    if res_token.startswith("deploy") or "rook-ceph-tools" in pod_name:
+                        with httpx.Client(timeout=8.0, verify=verify_arg) as client:
+                            pr = client.get(
+                                f"{settings.k8s_api_url}/api/v1/namespaces/{target_ns}/pods",
+                                headers={"Authorization": f"Bearer {token}"},
+                            )
+                        if pr.status_code != 200:
+                            return {"ok": False, "source": "k8s-rest-exec", "status": pr.status_code, "error": pr.text[:400]}
+                        candidates = [
+                            p["metadata"]["name"]
+                            for p in pr.json().get("items", [])
+                            if "rook-ceph-tools" in p.get("metadata", {}).get("name", "")
+                            and p.get("status", {}).get("phase") == "Running"
+                        ]
+                        if not candidates:
+                            return {"ok": False, "error": f"No running rook-ceph-tools pod found in namespace '{target_ns}'"}
+                        pod_name = candidates[0]
+
+                    ws_base = settings.k8s_api_url.replace("https://", "wss://").replace("http://", "ws://")
+                    qs = urlencode([("command", c) for c in tail_cmd] + [("stdout", "1"), ("stderr", "1")], doseq=True)
+                    ws_url = f"{ws_base}/api/v1/namespaces/{target_ns}/pods/{pod_name}/exec?{qs}"
+                    ws_ssl = ssl_ctx if ws_url.startswith("wss://") else None
+                    stdout_chunks: List[str] = []
+                    stderr_chunks: List[str] = []
+                    with ws_client.connect(
+                        ws_url,
+                        additional_headers={"Authorization": f"Bearer {token}"},
+                        subprotocols=["v4.channel.k8s.io"],
+                        ssl=ws_ssl,
+                        open_timeout=8,
+                        close_timeout=5,
+                    ) as sock:
+                        for frame in sock:
+                            if isinstance(frame, bytes) and len(frame) > 1:
+                                ch = frame[0]
+                                text_part = frame[1:].decode("utf-8", errors="replace")
+                                if ch == 1:
+                                    stdout_chunks.append(text_part)
+                                elif ch == 2:
+                                    stderr_chunks.append(text_part)
+                    return {
+                        "ok": True,
+                        "source": "k8s-rest-exec",
+                        "namespace": target_ns,
+                        "pod": pod_name,
+                        "command": " ".join(tail_cmd),
+                        "stdout": "".join(stdout_chunks).strip()[:3500],
+                        "stderr": "".join(stderr_chunks).strip()[:800],
+                    }
+
+                aliases = {
+                    "node": "nodes",
+                    "no": "nodes",
+                    "pod": "pods",
+                    "po": "pods",
+                    "event": "events",
+                    "ev": "events",
+                    "service": "services",
+                    "svc": "services",
+                    "endpoint": "endpoints",
+                    "ep": "endpoints",
+                    "endpointslice": "endpointslices",
+                    "deployment": "deployments",
+                    "deploy": "deployments",
+                    "statefulset": "statefulsets",
+                    "sts": "statefulsets",
+                    "daemonset": "daemonsets",
+                    "ds": "daemonsets",
+                    "replicaset": "replicasets",
+                    "rs": "replicasets",
+                    "job": "jobs",
+                    "cronjob": "cronjobs",
+                    "cj": "cronjobs",
+                    "persistentvolumeclaim": "persistentvolumeclaims",
+                    "pvc": "persistentvolumeclaims",
+                    "namespace": "namespaces",
+                    "ns": "namespaces",
+                    "configmap": "configmaps",
+                    "cm": "configmaps",
+                    "ingress": "ingresses",
+                    "ing": "ingresses",
+                    "gateway": "gateways",
+                    "gtw": "gateways",
+                    "httproute": "httproutes",
+                    "cephcluster": "cephclusters",
+                    "cephblockpool": "cephblockpools",
+                    "cephfilesystem": "cephfilesystems",
+                    "validatingpolicy": "validatingpolicies",
+                    "clusterpolicy": "clusterpolicies",
+                    "ciliumnetworkpolicy": "ciliumnetworkpolicies",
+                    "cnp": "ciliumnetworkpolicies",
+                    "ciliumclusterwidenetworkpolicy": "ciliumclusterwidenetworkpolicies",
+                    "ccnp": "ciliumclusterwidenetworkpolicies",
+                    "ciliumendpoint": "ciliumendpoints",
+                    "cep": "ciliumendpoints",
+                }
+                canonical_res = aliases.get(res_token, res_token)
                 path_map = {
                     "nodes": "/api/v1/nodes",
+                    "namespaces": "/api/v1/namespaces",
                     "pods": f"/api/v1/namespaces/{ns}/pods" if ns else "/api/v1/pods",
                     "events": f"/api/v1/namespaces/{ns}/events" if ns else "/api/v1/events",
-                    "deployments": f"/apis/apps/v1/namespaces/{ns}/deployments" if ns else "/apis/apps/v1/deployments",
                     "services": f"/api/v1/namespaces/{ns}/services" if ns else "/api/v1/services",
+                    "endpoints": f"/api/v1/namespaces/{ns}/endpoints" if ns else "/api/v1/endpoints",
+                    "configmaps": f"/api/v1/namespaces/{ns}/configmaps" if ns else "/api/v1/configmaps",
+                    "persistentvolumeclaims": f"/api/v1/namespaces/{ns}/persistentvolumeclaims" if ns else "/api/v1/persistentvolumeclaims",
+                    "deployments": f"/apis/apps/v1/namespaces/{ns}/deployments" if ns else "/apis/apps/v1/deployments",
+                    "statefulsets": f"/apis/apps/v1/namespaces/{ns}/statefulsets" if ns else "/apis/apps/v1/statefulsets",
+                    "daemonsets": f"/apis/apps/v1/namespaces/{ns}/daemonsets" if ns else "/apis/apps/v1/daemonsets",
+                    "replicasets": f"/apis/apps/v1/namespaces/{ns}/replicasets" if ns else "/apis/apps/v1/replicasets",
+                    "jobs": f"/apis/batch/v1/namespaces/{ns}/jobs" if ns else "/apis/batch/v1/jobs",
+                    "cronjobs": f"/apis/batch/v1/namespaces/{ns}/cronjobs" if ns else "/apis/batch/v1/cronjobs",
+                    "endpointslices": f"/apis/discovery.k8s.io/v1/namespaces/{ns}/endpointslices" if ns else "/apis/discovery.k8s.io/v1/endpointslices",
+                    "ingresses": f"/apis/networking.k8s.io/v1/namespaces/{ns}/ingresses" if ns else "/apis/networking.k8s.io/v1/ingresses",
+                    "gateways": f"/apis/gateway.networking.k8s.io/v1/namespaces/{ns}/gateways" if ns else "/apis/gateway.networking.k8s.io/v1/gateways",
+                    "httproutes": f"/apis/gateway.networking.k8s.io/v1/namespaces/{ns}/httproutes" if ns else "/apis/gateway.networking.k8s.io/v1/httproutes",
+                    "cephclusters": f"/apis/ceph.rook.io/v1/namespaces/{ns or 'rook-ceph'}/cephclusters",
+                    "cephblockpools": f"/apis/ceph.rook.io/v1/namespaces/{ns or 'rook-ceph'}/cephblockpools",
+                    "cephfilesystems": f"/apis/ceph.rook.io/v1/namespaces/{ns or 'rook-ceph'}/cephfilesystems",
+                    "validatingpolicies": "/apis/policies.kyverno.io/v1/validatingpolicies",
+                    "clusterpolicies": "/apis/kyverno.io/v1/clusterpolicies",
+                    "ciliumnetworkpolicies": f"/apis/cilium.io/v2/namespaces/{ns}/ciliumnetworkpolicies" if ns else "/apis/cilium.io/v2/ciliumnetworkpolicies",
+                    "ciliumclusterwidenetworkpolicies": "/apis/cilium.io/v2/ciliumclusterwidenetworkpolicies",
+                    "ciliumendpoints": f"/apis/cilium.io/v2/namespaces/{ns}/ciliumendpoints" if ns else "/apis/cilium.io/v2/ciliumendpoints",
                 }
-                api_path = path_map.get(resource, "/api/v1/pods")
+                if canonical_res not in path_map:
+                    return {
+                        "ok": False,
+                        "source": "k8s-rest-ro",
+                        "error": f"Unsupported resource '{res_token}'. Supported resources: {sorted(path_map.keys())}",
+                        "supported_resources": sorted(path_map.keys()),
+                    }
+                api_path = path_map[canonical_res]
+                if res_name:
+                    api_path = f"{api_path}/{res_name}"
+
                 with httpx.Client(timeout=8.0, verify=verify_arg) as client:
                     r = client.get(f"{settings.k8s_api_url}{api_path}", headers={"Authorization": f"Bearer {token}"})
                 if r.status_code != 200:
-                    return {"ok": False, "source": "k8s-rest-ro", "status": r.status_code, "error": r.text[:600]}
-                items = r.json().get("items", [])
+                    return {"ok": False, "source": "k8s-rest-ro", "status": r.status_code, "api_path": api_path, "error": r.text[:600]}
+
+                raw_json = r.json()
+                items = [raw_json] if res_name and "items" not in raw_json else raw_json.get("items", [])
                 summarized = []
-                for it in items[:25]:
+                for it in items[:30]:
                     meta = it.get("metadata", {})
                     st = it.get("status", {})
-                    summarized.append(
-                        {
-                            "namespace": meta.get("namespace"),
-                            "name": meta.get("name"),
-                            "phase": st.get("phase") or st.get("conditions", [{}])[-1].get("type"),
-                            "node": it.get("spec", {}).get("nodeName"),
-                        }
-                    )
-                return {"ok": True, "source": "k8s-rest-ro", "count": len(items), "items": summarized}
+                    sp = it.get("spec", {})
+                    entry: Dict[str, Any] = {
+                        "namespace": meta.get("namespace"),
+                        "name": meta.get("name"),
+                    }
+                    if canonical_res == "cephclusters":
+                        ceph_st = st.get("ceph", {})
+                        entry["phase"] = st.get("phase")
+                        entry["health"] = ceph_st.get("health")
+                        entry["details"] = ceph_st.get("details")
+                        entry["message"] = st.get("message")
+                    elif canonical_res == "pods":
+                        entry["phase"] = st.get("phase")
+                        entry["node"] = sp.get("nodeName")
+                        c_stats = st.get("containerStatuses") or []
+                        entry["restarts"] = sum(int(cs.get("restartCount", 0)) for cs in c_stats)
+                        waiting = [cs.get("state", {}).get("waiting", {}).get("reason") for cs in c_stats if cs.get("state", {}).get("waiting")]
+                        if waiting:
+                            entry["waiting"] = waiting
+                    elif canonical_res == "events":
+                        entry["type"] = it.get("type")
+                        entry["reason"] = it.get("reason")
+                        entry["message"] = str(it.get("message", ""))[:180]
+                    elif canonical_res in ("httproutes", "gateways"):
+                        entry["hostnames"] = sp.get("hostnames")
+                        entry["conditions"] = [c.get("type") + "=" + str(c.get("status")) for c in (st.get("conditions") or [])[:3]]
+                    else:
+                        conds = st.get("conditions") or []
+                        entry["phase"] = st.get("phase") or (conds[-1].get("type") if conds else None)
+                        if sp.get("nodeName"):
+                            entry["node"] = sp.get("nodeName")
+                    summarized.append(entry)
+                return {
+                    "ok": True,
+                    "source": "k8s-rest-ro",
+                    "resource": canonical_res,
+                    "api_path": api_path,
+                    "count": len(items),
+                    "items": summarized,
+                }
             except Exception as exc:
                 return {"ok": False, "error": f"K8s REST RO failed: {exc}"}
 

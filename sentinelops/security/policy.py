@@ -85,8 +85,20 @@ _ALLOWED_READONLY_PREFIXES: Tuple[str, ...] = (
 
 _ALLOWED_PIPE_FILTERS = {"grep", "egrep", "fgrep", "head", "tail", "wc", "sort", "uniq", "cut", "tr"}
 
-_KUBECTL_READONLY_VERBS = {"get", "describe", "logs", "top", "events", "cluster-info", "version", "api-resources"}
+_KUBECTL_READONLY_VERBS = {"get", "describe", "logs", "top", "events", "cluster-info", "version", "api-resources", "exec"}
 _KUBECTL_BLOCKED_RESOURCES = {"secret", "secrets"}
+_ALLOWED_CEPH_RO_SUBCMDS = {
+    ("status",),
+    ("health",),
+    ("health", "detail"),
+    ("osd", "tree"),
+    ("osd", "status"),
+    ("osd", "df"),
+    ("df",),
+    ("crash", "ls"),
+    ("pg", "stat"),
+    ("mon", "stat"),
+}
 
 _ALLOWED_HITL_REMEDIATIONS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("systemd_restart", re.compile(r"^systemctl\s+(?:restart|reload)\s+[A-Za-z0-9_.@-]+$")),
@@ -97,6 +109,59 @@ _ALLOWED_HITL_REMEDIATIONS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
 )
 
 
+def _extract_kubectl_verb_and_tail(args: Sequence[str]) -> Tuple[str, List[str], List[str]]:
+    """Parses kubectl args handling global flags like `-n rook-ceph` placed before or after the verb."""
+    cleaned = [a.strip() for a in args if a.strip()]
+    head = cleaned[: cleaned.index("--")] if "--" in cleaned else cleaned
+    tail = cleaned[cleaned.index("--") + 1 :] if "--" in cleaned else []
+    verb = ""
+    i = 0
+    while i < len(head):
+        tok = head[i]
+        if tok in ("-n", "--namespace", "--context", "--kubeconfig", "-l", "--selector", "-o", "--output"):
+            i += 2
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        verb = tok.lower()
+        break
+    return verb, cleaned, tail
+
+
+def _split_unquoted_pipes(cmd: str) -> List[str]:
+    """Split shell pipeline stages on unquoted `|` characters so `grep -E \"a|b\"` stays intact."""
+    parts: List[str] = []
+    cur: List[str] = []
+    in_single = False
+    in_double = False
+    escaped = False
+    for ch in cmd:
+        if escaped:
+            cur.append(ch)
+            escaped = False
+            continue
+        if ch == "\\" and not in_single:
+            cur.append(ch)
+            escaped = True
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+            cur.append(ch)
+            continue
+        if ch == '"' and not in_single:
+            in_double = not in_double
+            cur.append(ch)
+            continue
+        if ch == "|" and not in_single and not in_double:
+            parts.append("".join(cur).strip())
+            cur = []
+            continue
+        cur.append(ch)
+    parts.append("".join(cur).strip())
+    return parts
+
+
 class SecurityPolicyEngine:
     """Validates commands against Zero-Trust Read-Only and HITL Remediation policies."""
 
@@ -105,6 +170,9 @@ class SecurityPolicyEngine:
         cmd = (command or "").strip()
         if not cmd:
             return PolicyDecision(False, "Empty command rejected", "high", "empty_command")
+
+        # Allow harmless stderr discard `2>/dev/null` on read-only commands before checking shell redirects
+        cmd = re.sub(r"\s+2>/dev/null(?=\s|\||$)", "", cmd)
 
         if _DESTRUCTIVE_RE.search(cmd):
             return PolicyDecision(False, f"Catastrophic pattern blocked: {cmd}", "critical", "destructive_block")
@@ -127,8 +195,8 @@ class SecurityPolicyEngine:
                     rule_name,
                 )
 
-        # Split safe single-level pipes (e.g. `ps aux | head -n 15`)
-        segments = [seg.strip() for seg in cmd.split("|")]
+        # Split safe single-level pipes outside quotes (e.g. `dmesg | grep -E "oom|killed" | tail -n 15`)
+        segments = _split_unquoted_pipes(cmd)
         first = segments[0]
         if first.startswith("sudo -n "):
             first = first[len("sudo -n ") :].strip()
@@ -165,11 +233,10 @@ class SecurityPolicyEngine:
 
     @staticmethod
     def validate_kubectl_args(args: Sequence[str]) -> PolicyDecision:
-        cleaned = [a.strip() for a in args if a.strip()]
-        if not cleaned:
+        verb, cleaned, tail = _extract_kubectl_verb_and_tail(args)
+        if not cleaned or not verb:
             return PolicyDecision(False, "Empty kubectl args", "medium", "empty_args")
 
-        verb = cleaned[0].lower()
         if verb not in _KUBECTL_READONLY_VERBS:
             return PolicyDecision(
                 False,
@@ -178,7 +245,7 @@ class SecurityPolicyEngine:
                 "kubectl_verb_block",
             )
 
-        lowered = [c.lower().split("/")[0] for c in cleaned[1:]]
+        lowered = [c.lower().split("/")[0] for c in cleaned]
         if any(tok in _KUBECTL_BLOCKED_RESOURCES for tok in lowered):
             return PolicyDecision(
                 False,
@@ -186,6 +253,33 @@ class SecurityPolicyEngine:
                 "critical",
                 "kubectl_secret_block",
             )
+
+        if verb == "exec":
+            if "--" not in cleaned or not tail:
+                return PolicyDecision(False, "kubectl exec requires explicit '-- ceph <readonly-subcmd>'", "high", "kubectl_exec_block")
+            head = cleaned[: cleaned.index("--")]
+            ns = ""
+            for idx, tok in enumerate(head):
+                if tok in ("-n", "--namespace") and idx + 1 < len(head):
+                    ns = head[idx + 1].lower()
+            target_tok = " ".join(head).lower()
+            is_rook_tools = ns == "rook-ceph" and "rook-ceph-tools" in target_tok
+            if not is_rook_tools:
+                return PolicyDecision(
+                    False,
+                    "kubectl exec is blocked outside whitelisted rook-ceph-tools read-only Ceph diagnostics",
+                    "high",
+                    "kubectl_exec_block",
+                )
+            sub_low = [t.lower() for t in tail]
+            if len(sub_low) < 2 or sub_low[0] != "ceph" or tuple(sub_low[1:]) not in _ALLOWED_CEPH_RO_SUBCMDS:
+                return PolicyDecision(
+                    False,
+                    f"Only whitelisted read-only ceph subcommands allowed in rook-ceph-tools: {sorted(' '.join(s) for s in _ALLOWED_CEPH_RO_SUBCMDS)}",
+                    "high",
+                    "kubectl_exec_ceph_block",
+                )
+            return PolicyDecision(True, "Read-Only Ceph toolbox inspection allowed", "low", "kubectl_ceph_readonly")
 
         return PolicyDecision(True, "Read-Only kubectl inspection allowed", "low", "kubectl_readonly")
 

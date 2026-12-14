@@ -22,6 +22,23 @@ from sentinelops.security.policy import SecurityPolicyEngine
 EventListener = Callable[[str, Dict[str, Any]], None]
 
 
+_REMEDIATION_INTENT_TOKENS = (
+    "перезапуст", "исправ", "почин", "устран", "перезагруз", "откатить",
+    "remediat", "restart", "rollback", "scale ", "vacuum", "fix ", "apply fix", "hitl",
+)
+
+
+def is_remediation_requested(incident: Dict[str, Any], chaos: ChaosLabState) -> bool:
+    """Enforces Strict Read-Only mode unless Chaos Lab fault is active or operator explicitly asked for a fix."""
+    src = str(incident.get("source") or "").lower()
+    if src == "chaos-lab" or bool(chaos.active_faults):
+        return True
+    text = f"{incident.get('title', '')} {incident.get('description', '')}".lower()
+    # Ignore auto-injected '[Org Infrastructure Context]' trailer when checking user intent
+    user_part = text.split("[org infrastructure context]")[0]
+    return any(tok in user_part for tok in _REMEDIATION_INTENT_TOKENS)
+
+
 class SentinelOrchestrator:
     """Coordinates the 4-agent lifecycle and Human-in-the-Loop remediation workflow."""
 
@@ -139,13 +156,20 @@ class SentinelOrchestrator:
                 },
             )
 
-        # Phase 2: InvestigatorAgent (ReAct MCP loop)
+        # Phase 2: InvestigatorAgent (ReAct MCP loop) with Swarm findings context & Strict RO enforcement
+        swarm_digest = "\n".join(
+            f"- {sp.agent_name}: findings={sp.findings}, tools={json.dumps([{'t': tc.get('tool'), 'ok': tc.get('ok'), 'd': tc.get('data')} for tc in sp.tool_calls], ensure_ascii=False)[:750]}"
+            for sp in specialist_results
+        )
+        remediation_allowed = is_remediation_requested(inc, self.chaos)
         inv = self.investigator.investigate(
             incident_id=incident_id,
             title=inc["title"],
             description=inc["description"],
             plan=plan,
             emit=emit_and_store,
+            specialist_context=swarm_digest,
+            remediation_allowed=remediation_allowed,
         )
 
         # Phase 2.5: CausalCorrelatorAgent + Dynamic Meta-Orchestrator Next-Best-Actions
@@ -166,7 +190,12 @@ class SentinelOrchestrator:
         for sp in specialist_results:
             sp_tok = estimate_tokens(json.dumps(sp.tool_calls, ensure_ascii=False))
             agent_tokens[sp.agent_name] = {"llm_tokens": 0, "data_tokens": sp_tok, "limit": step_budget, "mode": "MCP RO"}
-        agent_tokens["InvestigatorAgent"] = {"llm_tokens": int(inv.tokens_used), "data_tokens": 0, "limit": step_budget, "mode": "ReAct LLM"}
+        agent_tokens["InvestigatorAgent"] = {
+            "llm_tokens": int(inv.tokens_used),
+            "max_turn_tokens": int(inv.max_turn_tokens),
+            "limit": step_budget,
+            "mode": f"ReAct {inv.tool_calls_count} шагов (≤{step_budget}/шаг)",
+        }
         agent_tokens["CausalCorrelatorAgent"] = {"llm_tokens": 0, "data_tokens": 0, "limit": step_budget, "mode": "L1-L6 DAG"}
         agent_tokens["GuardrailAgent"] = {"llm_tokens": 0, "data_tokens": 0, "limit": step_budget, "mode": "AST/HITL"}
         agent_tokens["VerifierAgent"] = {"llm_tokens": 0, "data_tokens": 0, "limit": step_budget, "mode": "Post-Check"}
@@ -186,10 +215,10 @@ class SentinelOrchestrator:
             },
         )
 
-        # Phase 3: GuardrailAgent checks proposed remediation & creates HITL ticket if valid
+        # Phase 3: GuardrailAgent checks proposed remediation ONLY if Chaos/explicit remediation requested
         approval_obj: Optional[Dict[str, Any]] = None
-        rem_status = "Resolved (No mutation needed)"
-        if inv.proposed_remediation:
+        rem_status = "Read-Only Диагностика (мутации отключены)"
+        if inv.proposed_remediation and remediation_allowed:
             pol = SecurityPolicyEngine.validate_hitl_remediation(inv.proposed_remediation)
             if pol.allowed:
                 approval_obj = self.db.create_approval(
@@ -346,8 +375,9 @@ class SentinelOrchestrator:
             {"approval_id": approval_id, "approved": True, "output": exec_output},
         )
 
-        # Post-Fix Verification by VerifierAgent
+        # Post-Fix Verification by VerifierAgent, then purge transient Chaos recovery state
         ver = VerifierAgent.verify_recovery(self.registry, target_host, inc["domain"], incident_id)
+        self.chaos.clear_recovered(target_host)
         self.db.add_step(
             incident_id,
             "VerifierAgent",

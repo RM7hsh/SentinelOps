@@ -89,6 +89,7 @@ def build_workspace_router(
 
     @router.get("/infra/assets")
     def list_infra_assets(org_id: str = "org-default", kind: Optional[str] = None) -> Dict[str, Any]:
+        store.deduplicate_assets(org_id=org_id)
         assets = store.list_assets(org_id=org_id, kind=kind)
         return {
             "org_id": org_id,
@@ -114,30 +115,38 @@ def build_workspace_router(
 
     @router.post("/infra/discover")
     def discover_live_assets(org_id: str = "org-default") -> Dict[str, Any]:
-        """Auto-discovers hosts/nodes from live VictoriaMetrics `up` targets and Kubernetes API into CMDB."""
+        """Auto-discovers hosts/nodes from live VictoriaMetrics `up` targets and Kubernetes API into CMDB (deduplicated)."""
+        from sentinelops.mcp.tools import resolve_lab_ssh_host
+
+        store.deduplicate_assets(org_id=org_id)
         discovered = 0
+        seen_ips = set()
         # 1. Discover Prometheus/VictoriaMetrics targets
         vm_res = registry.call_tool("query_metrics", {"query": "up"}, actor="InfraDiscovery")
         for row in (vm_res.get("data") or {}).get("results") or []:
             metric = row.get("metric") or {}
             inst = str(metric.get("instance", ""))
-            host = str(metric.get("instance_host") or inst.split(":")[0] or "").strip()
+            raw_host = str(metric.get("instance_host") or inst.split(":")[0] or "").strip()
             job = str(metric.get("job") or "exporter")
             role = str(metric.get("role") or job)
-            if not host or host in ("localhost", "127.0.0.1"):
+            if not raw_host or raw_host in ("localhost", "127.0.0.1"):
                 continue
-            ip = inst.split(":")[0] if ":" in inst else host
-            cidr = ".".join(ip.split(".")[:3]) + ".0/24" if ip.count(".") == 3 else ""
+            ip_guess = inst.split(":")[0] if ":" in inst else raw_host
+            resolved_ip, canon_name, _ = resolve_lab_ssh_host(ip_guess, [])
+            if resolved_ip in seen_ips:
+                continue
+            seen_ips.add(resolved_ip)
+            cidr = ".".join(resolved_ip.split(".")[:3]) + ".0/24" if resolved_ip.count(".") == 3 else ""
             store.upsert_asset(
                 {
-                    "id": f"ast-disc-{host.replace('.', '-')}",
+                    "id": f"ast-disc-{canon_name.replace('.', '-')}",
                     "org_id": org_id,
                     "kind": "server",
-                    "name": host,
-                    "address": ip,
+                    "name": f"{canon_name}.lab.rm.se" if cidr == "192.168.77.0/24" and not canon_name.endswith(".se") else canon_name,
+                    "address": resolved_ip,
                     "cidr": cidr,
                     "vlan_id": "777" if cidr.startswith("192.168.77") else "auto",
-                    "parent_cluster": "Observability Core" if "obs" in host else "Discovered Targets",
+                    "parent_cluster": "Observability Core" if "obs" in canon_name else "Discovered Targets",
                     "os_platform": "Linux / Exporter",
                     "role": f"Auto-discovered ({role}, job={job})",
                     "status": "active",
@@ -147,27 +156,32 @@ def build_workspace_router(
 
         # 2. Discover Kubernetes cluster nodes if reachable
         k8s_res = registry.call_tool("inspect_kubernetes", {"args": ["get", "nodes"]}, actor="InfraDiscovery")
-        for line in str((k8s_res.get("data") or {}).get("stdout") or "").splitlines():
-            parts = line.split()
-            if len(parts) >= 2 and parts[0] not in ("NAME", "Node") and ("Ready" in parts[1] or "k8s" in parts[0]):
-                node_name = parts[0]
-                store.upsert_asset(
-                    {
-                        "id": f"ast-k8s-{node_name.replace('.', '-')}",
-                        "org_id": org_id,
-                        "kind": "server",
-                        "name": node_name,
-                        "address": node_name,
-                        "cidr": "192.168.77.0/24",
-                        "vlan_id": "777",
-                        "parent_cluster": "k8s-prod-v1.37",
-                        "os_platform": "Kubernetes Node",
-                        "role": f"K8s Status: {parts[1]}",
-                        "status": "active" if "Ready" in parts[1] else "degraded",
-                    }
-                )
-                discovered += 1
+        for it in (k8s_res.get("data") or {}).get("items") or []:
+            node_name = str(it.get("name") or "").strip()
+            if not node_name:
+                continue
+            resolved_ip, canon_name, _ = resolve_lab_ssh_host(node_name, [])
+            if resolved_ip in seen_ips:
+                continue
+            seen_ips.add(resolved_ip)
+            store.upsert_asset(
+                {
+                    "id": f"ast-k8s-{canon_name.replace('.', '-')}",
+                    "org_id": org_id,
+                    "kind": "server",
+                    "name": f"{canon_name}.lab.rm.se" if not canon_name.endswith(".se") else canon_name,
+                    "address": resolved_ip,
+                    "cidr": "192.168.77.0/24",
+                    "vlan_id": "777",
+                    "parent_cluster": "k8s-prod-v1.37",
+                    "os_platform": "Kubernetes Node",
+                    "role": f"K8s Status: {it.get('phase') or 'Ready'}",
+                    "status": "active" if str(it.get("phase", "")).lower() in ("ready", "active", "") else "degraded",
+                }
+            )
+            discovered += 1
 
+        store.deduplicate_assets(org_id=org_id)
         return {"discovered": discovered, "assets": store.list_assets(org_id=org_id)}
 
     # === Integrations & Runtime Credentials Hub ===

@@ -64,7 +64,7 @@
             <strong id="sidebarCtxPct" style="color:var(--emerald);">100%</strong>
           </div>
           <div class="ctx-track"><div id="sidebarCtxFill" class="ctx-fill" style="width:100%;"></div></div>
-          <div class="ctx-sub" id="sidebarCtxText">Осталось: 32 768 / 32 768 tok</div>
+          <div class="ctx-sub" id="sidebarCtxText">Осталось: 131 072 / 131 072 tok</div>
           <div class="kpi-mini" style="margin-top:4px;"><span>Бюджет на агента</span><strong id="sidebarStepBudget">≤ 4 096 tok</strong></div>
         </div>
         <div class="kpi-mini"><span>Ожидает HITL</span><strong id="sidebarPendingHitl" style="color:var(--amber);">0</strong></div>
@@ -280,7 +280,10 @@
             <h1>Бенчмарк производительности и База ранбуков</h1>
             <p class="subtext">Проверка сжатия контекста, MTTR и корреляции алертов по всем 7 Chaos-сценариям.</p>
           </div>
-          <button type="button" class="primary" onclick="runBench()">🚀 Запустить Benchmark (7 сценариев)</button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" onclick="runBench('replay')">⚡ Быстрый тест конвейера (Replay, 7 сценариев)</button>
+            <button type="button" class="primary" onclick="runBench('opencode')">🧠 Живой LLM Benchmark (OpenCode)</button>
+          </div>
         </div>
 
         <div id="benchVisualBars" style="margin-bottom:14px;"></div>

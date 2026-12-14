@@ -392,8 +392,15 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         }
 
     @app.post("/api/benchmarks")
-    def benchmarks_endpoint() -> Dict[str, Any]:
-        return run_full_benchmark("/tmp/sentinel_web_bench.db")
+    async def benchmarks_endpoint(request: Request) -> Dict[str, Any]:
+        mode = "replay"
+        try:
+            body = await request.json()
+            if isinstance(body, dict) and body.get("mode") in ("replay", "opencode"):
+                mode = str(body["mode"])
+        except Exception:
+            pass
+        return run_full_benchmark("/tmp/sentinel_web_bench.db", mode=mode, llm_model=cfg.llm_model)
 
     @app.get("/api/audit")
     def get_audit() -> Dict[str, Any]:

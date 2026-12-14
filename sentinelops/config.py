@@ -40,7 +40,7 @@ class Settings:
     llm_base_url: str = field(default_factory=lambda: os.getenv("SENTINEL_LLM_BASE_URL", "http://127.0.0.1:11434/v1"))
     llm_api_key: str = field(default_factory=lambda: os.getenv("SENTINEL_LLM_API_KEY", ""))
     context_token_budget: int = field(default_factory=lambda: int(os.getenv("SENTINEL_CONTEXT_TOKEN_BUDGET", "4096")))
-    session_context_limit: int = field(default_factory=lambda: int(os.getenv("SENTINEL_SESSION_CONTEXT_LIMIT", "32768")))
+    session_context_limit: int = field(default_factory=lambda: int(os.getenv("SENTINEL_SESSION_CONTEXT_LIMIT", "131072")))
 
     vm_url: str = field(default_factory=lambda: os.getenv("SENTINEL_VM_URL", "").rstrip("/"))
     vlogs_url: str = field(default_factory=lambda: os.getenv("SENTINEL_VLOGS_URL", "").rstrip("/"))

@@ -48,7 +48,7 @@ class DomainSpecialistSwarm:
     def __init__(self, registry: MCPRegistry) -> None:
         self.registry = registry
 
-    def _run_k8s_net_specialist(self, incident_id: str, host: str, domains: List[str]) -> SpecialistProbeResult:
+    def _run_k8s_net_specialist(self, incident_id: str, host: str, domains: List[str], symptom_low: str = "") -> SpecialistProbeResult:
         t0 = time.perf_counter()
         res = SpecialistProbeResult(agent_name="K8sNetSpecialist", domain="kubernetes")
         if "kubernetes" not in domains:
@@ -61,8 +61,28 @@ class DomainSpecialistSwarm:
             actor="K8sNetSpecialist",
         )
         res.secrets_redacted += int(pods.get("redacted_count", 0))
-        res.tool_calls.append({"tool": "inspect_kubernetes", "ok": pods.get("ok", False), "data": pods.get("data")})
+        res.tool_calls.append({"tool": "inspect_kubernetes:pods", "ok": pods.get("ok", False), "data": pods.get("data")})
         raw = json.dumps(pods.get("data") or {}, ensure_ascii=False).lower()
+
+        if any(k in symptom_low or k in raw for k in ("ceph", "rook", "osd", "storage", "bluestore")):
+            cc = self.registry.call_tool(
+                "inspect_kubernetes",
+                {"args": ["get", "cephclusters", "-n", "rook-ceph"], "target_host": host},
+                incident_id=incident_id,
+                actor="K8sNetSpecialist",
+            )
+            res.tool_calls.append({"tool": "inspect_kubernetes:cephclusters", "ok": cc.get("ok", False), "data": cc.get("data")})
+            ceph_st = self.registry.call_tool(
+                "inspect_kubernetes",
+                {"args": ["-n", "rook-ceph", "exec", "deploy/rook-ceph-tools", "--", "ceph", "health", "detail"], "target_host": host},
+                incident_id=incident_id,
+                actor="K8sNetSpecialist",
+            )
+            res.tool_calls.append({"tool": "inspect_kubernetes:ceph_health_detail", "ok": ceph_st.get("ok", False), "data": ceph_st.get("data")})
+            ceph_raw = json.dumps(ceph_st.get("data") or {}, ensure_ascii=False)
+            if "HEALTH_WARN" in ceph_raw or "BLUESTORE_SLOW_OP_ALERT" in ceph_raw or "HEALTH_ERR" in ceph_raw:
+                res.findings.append(f"Rook-Ceph health issue detected: {ceph_raw[:240]}")
+
         if any(k in raw for k in ("crashloopbackoff", "error", "oomkilled", "notready", "failed")):
             res.findings.append("Обнаружены сбойные поды/события в Kubernetes")
             res.observations.append(
@@ -94,46 +114,73 @@ class DomainSpecialistSwarm:
     def _run_linux_kernel_specialist(self, incident_id: str, host: str, symptom_low: str) -> SpecialistProbeResult:
         t0 = time.perf_counter()
         res = SpecialistProbeResult(agent_name="LinuxKernelSpecialist", domain="linux_host")
-        cmd = "df -h" if any(k in symptom_low for k in ("disk", "space", "journal", "var/log")) else "free -m"
-        ssh_out = self.registry.call_tool(
-            "run_ssh_readonly",
-            {"host": host or "obs-01", "command": cmd},
-            incident_id=incident_id,
-            actor="LinuxKernelSpecialist",
-        )
-        res.secrets_redacted += int(ssh_out.get("redacted_count", 0))
-        res.tool_calls.append({"tool": f"run_ssh_readonly:{cmd}", "ok": ssh_out.get("ok", False), "data": ssh_out.get("data")})
-        raw = json.dumps(ssh_out.get("data") or {}, ensure_ascii=False).lower()
-        if "97%" in raw or "98%" in raw or "99%" in raw or "100%" in raw:
-            res.findings.append(f"Критическое заполнение ФС на {host or 'host'}")
-            res.observations.append(
-                SignalObservation(
-                    signal_id="linux-disk-full",
-                    layer=InfraLayer.L2_LINUX_KERNEL_OS,
-                    component="filesystem",
-                    host=host or "obs-01",
-                    category="disk_full",
-                    severity_weight=0.93,
-                    summary="Root or /var/log filesystem utilization >= 97%",
-                )
+        target = host.strip()
+        if not target:
+            # Avoid hardcoded fallback to obs-01 on cluster-wide prompts without an explicit target host
+            res.findings.append("Хост не указан явно: LinuxKernelSpecialist ожидает конкретный узел из PromQL/K8s (исключён фоллбэк на obs-01)")
+            res.duration_ms = int((time.perf_counter() - t0) * 1000)
+            return res
+
+        commands_to_run: List[str] = []
+        if any(k in symptom_low for k in ("disk", "space", "journal", "var/log", "диск", "место", "df")):
+            commands_to_run = [
+                "df -h",
+                "sudo -n du -xh --max-depth=2 /var /opt 2>/dev/null | sort -rh | head -n 15",
+            ]
+        elif any(k in symptom_low for k in ("oom", "mem", "ram", "rss", "памят", "утеч", "docker")):
+            commands_to_run = [
+                "ps -eo pid,ppid,user,%mem,%cpu,rss,comm --sort=-rss | head -n 15",
+                'sudo -n dmesg -T | grep -i -E "oom|killed|out of memory" | tail -n 15',
+                'sudo -n docker stats --no-stream --format "table {{.Name}}\\t{{.MemUsage}}\\t{{.MemPerc}}\\t{{.CPUPerc}}"',
+            ]
+        elif any(k in symptom_low for k in ("cpu", "load", "d-state", "iowait", "нагруз")):
+            commands_to_run = [
+                "ps -eo pid,ppid,user,%cpu,%mem,rss,comm --sort=-%cpu | head -n 15",
+                "vmstat 1 2",
+            ]
+        else:
+            commands_to_run = ["free -m", "df -h"]
+
+        for cmd in commands_to_run:
+            ssh_out = self.registry.call_tool(
+                "run_ssh_readonly",
+                {"host": target, "command": cmd},
+                incident_id=incident_id,
+                actor="LinuxKernelSpecialist",
             )
-        elif "oom" in symptom_low or "memory" in symptom_low or "available" in raw:
-            if "oom" in symptom_low or "killed" in raw:
+            res.secrets_redacted += int(ssh_out.get("redacted_count", 0))
+            res.tool_calls.append({"tool": f"run_ssh_readonly:{cmd}", "ok": ssh_out.get("ok", False), "data": ssh_out.get("data")})
+            raw = json.dumps(ssh_out.get("data") or {}, ensure_ascii=False).lower()
+            if "97%" in raw or "98%" in raw or "99%" in raw or "100%" in raw:
+                res.findings.append(f"Критическое заполнение ФС на {target}")
                 res.observations.append(
                     SignalObservation(
-                        signal_id="linux-oom-kill",
+                        signal_id="linux-disk-full",
                         layer=InfraLayer.L2_LINUX_KERNEL_OS,
-                        component="kernel-oom",
-                        host=host or "worker",
-                        category="oom_kill",
-                        severity_weight=0.94,
-                        summary="Linux OOM Killer or severe memory pressure signal",
+                        component="filesystem",
+                        host=target,
+                        category="disk_full",
+                        severity_weight=0.93,
+                        summary="Root or /var/log filesystem utilization >= 97%",
                     )
                 )
+            elif "oom" in symptom_low or "killed" in raw:
+                if "oom" in symptom_low or "killed process" in raw or "out of memory" in raw:
+                    res.observations.append(
+                        SignalObservation(
+                            signal_id="linux-oom-kill",
+                            layer=InfraLayer.L2_LINUX_KERNEL_OS,
+                            component="kernel-oom",
+                            host=target,
+                            category="oom_kill",
+                            severity_weight=0.94,
+                            summary="Linux OOM Killer or severe memory pressure signal",
+                        )
+                    )
         res.duration_ms = int((time.perf_counter() - t0) * 1000)
         return res
 
-    def _run_observability_specialist(self, incident_id: str, host: str) -> SpecialistProbeResult:
+    def _run_observability_specialist(self, incident_id: str, host: str, symptom_low: str = "") -> SpecialistProbeResult:
         t0 = time.perf_counter()
         res = SpecialistProbeResult(agent_name="ObservabilitySpecialist", domain="observability")
         alerts = self.registry.call_tool(
@@ -144,6 +191,22 @@ class DomainSpecialistSwarm:
         )
         res.secrets_redacted += int(alerts.get("redacted_count", 0))
         res.tool_calls.append({"tool": "get_active_alerts", "ok": alerts.get("ok", False), "data": alerts.get("data")})
+
+        if any(k in symptom_low for k in ("oom", "mem", "ram", "памят", "утеч", "cpu", "container", "контейнер", "под")):
+            prom_queries = [
+                ("mem_nodes_top10", "topk(10, 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes))"),
+                ("mem_pods_top10", 'topk(10, container_memory_working_set_bytes{container!="",container!="POD"})'),
+                ("mem_docker_rss_top10", 'topk(10, container_memory_rss{name!="",pod=""})'),
+            ]
+            for lbl, pq in prom_queries:
+                pm = self.registry.call_tool(
+                    "query_metrics",
+                    {"query": pq, "target_host": host},
+                    incident_id=incident_id,
+                    actor="ObservabilitySpecialist",
+                )
+                res.tool_calls.append({"tool": f"query_metrics:{lbl}", "ok": pm.get("ok", False), "data": pm.get("data")})
+
         raw_al = json.dumps(alerts.get("data") or {}, ensure_ascii=False).lower()
         if "ceph" in raw_al:
             res.findings.append("Активный алерт CephHealthNotOK в Alertmanager")
@@ -185,9 +248,9 @@ class DomainSpecialistSwarm:
         results: List[SpecialistProbeResult] = []
         with ThreadPoolExecutor(max_workers=3) as pool:
             futs = [
-                pool.submit(self._run_observability_specialist, incident_id, host),
+                pool.submit(self._run_observability_specialist, incident_id, host, sym_low),
                 pool.submit(self._run_linux_kernel_specialist, incident_id, host, sym_low),
-                pool.submit(self._run_k8s_net_specialist, incident_id, host, domains),
+                pool.submit(self._run_k8s_net_specialist, incident_id, host, domains, sym_low),
             ]
             for fut in as_completed(futs):
                 try:

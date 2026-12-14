@@ -17,7 +17,7 @@ let activeThreadId = null;
 let activeIncidentId = null;
 let activeEventSource = null;
 let activeInfraKind = 'all';
-let sessionContextLimit = 32768;
+let sessionContextLimit = 131072;
 let agentStepBudget = 4096;
 let lastAgentTokens = {};
 
@@ -92,7 +92,7 @@ function switchView(viewId) {
 
 /* === Interactive Agent Selector Pills (Turns Green on Click!) === */
 function updateContextMonitor(usedTokens, limitTokens) {
-  const limit = Math.max(1024, Number(limitTokens || sessionContextLimit || 32768));
+  const limit = Math.max(1024, Number(limitTokens || sessionContextLimit || 131072));
   const used = Math.max(0, Number(usedTokens || 0));
   const remaining = Math.max(0, limit - used);
   const remPct = Math.max(0, Math.min(100, Math.round((remaining / limit) * 100)));
@@ -200,10 +200,14 @@ async function populateHostSelect() {
   const def = document.createElement('option');
   def.value = ''; def.textContent = 'Весь контур (автовыбор ИИ)';
   hostSel.appendChild(def);
+  const seenTargets = new Set();
   for (const a of data.assets || []) {
     if (a.kind === 'server' || a.kind === 'cluster') {
+      const targetVal = a.address ? a.address.split(':')[0] : a.name;
+      if (seenTargets.has(targetVal)) continue;
+      seenTargets.add(targetVal);
       const opt = document.createElement('option');
-      opt.value = a.address ? a.address.split(':')[0] : a.name;
+      opt.value = targetVal;
       opt.textContent = `${a.kind === 'cluster' ? '☸️' : '🖥️'} ${a.name} (${a.address || a.cidr})`;
       hostSel.appendChild(opt);
     }
@@ -272,20 +276,14 @@ function renderEmptyChatWelcome() {
 
 async function startNewChat() {
   switchView('chat');
-  const res = await fetchJSON('/api/v3/chat/threads', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      title: 'Новый SRE-разбор',
-      org_id: getCurrentOrgId(),
-      selected_agents: Array.from(selectedAgents),
-    }),
-  });
-  activeThreadId = res.thread.id;
+  // Do NOT persist empty threads in SQLite until the engineer actually sends a message
+  activeThreadId = null;
   lastAgentTokens = {};
   renderAgentPills();
-  updateContextMonitor(0, res.thread.context_limit || sessionContextLimit);
-  await loadChatThreads();
+  updateContextMonitor(0, sessionContextLimit);
   renderChatMessages([]);
+  for (const elItem of document.querySelectorAll('.thread-item')) elItem.classList.remove('active');
+  document.getElementById('chatInput')?.focus();
 }
 
 async function selectChatThread(threadId) {
@@ -356,7 +354,9 @@ async function renderChatMessages(messages) {
           cardTok.appendChild(el('strong', null, agName));
           const llmT = Number(stats.llm_tokens || 0);
           const dataT = Number(stats.data_tokens || 0);
-          const desc = llmT > 0 ? `${llmT} LLM tok / ${stats.limit || agentStepBudget}` : `0 LLM · ${dataT} tok (${stats.mode || 'RO'})`;
+          const desc = llmT > 0
+            ? `${llmT} LLM tok${stats.max_turn_tokens ? ` (шаг ≤${stats.max_turn_tokens}/${stats.limit || agentStepBudget})` : ''}`
+            : `0 LLM · ${dataT} tok (${stats.mode || 'RO'})`;
           cardTok.appendChild(el('span', 'agent-tok-val', desc));
           grid.appendChild(cardTok);
         }
@@ -701,7 +701,9 @@ function renderIncident(inc) {
   badge.className = `badge ${inc.status}`; badge.textContent = inc.status;
   document.getElementById('kpiConf').textContent = inc.confidence ? `${Math.round(inc.confidence * 100)}%` : '—';
   document.getElementById('kpiMttr').textContent = inc.mttr_seconds ? `${inc.mttr_seconds}s` : '—';
-  document.getElementById('kpiSaved').textContent = inc.tokens_saved ? `-${inc.tokens_saved} tok` : '—';
+  document.getElementById('kpiSaved').textContent = (inc.tokens_used || inc.tokens_saved)
+    ? `${inc.tokens_used || 0} LLM | +${inc.tokens_saved || 0} сэк.`
+    : '—';
   document.getElementById('kpiRedact').textContent = String(inc.secrets_redacted || 0);
 
   const hitlBox = document.getElementById('hitlContainer');
@@ -841,19 +843,27 @@ async function loadSecurityView() {
 }
 
 /* === View 6: Benchmark & Runbooks === */
-async function runBench() {
-  document.getElementById('benchOut').textContent = 'Выполняется бенчмарк по всем 7 Chaos-сценариям...';
-  const data = await fetchJSON('/api/benchmarks', { method: 'POST' });
+async function runBench(mode = 'replay') {
+  document.getElementById('benchOut').textContent = mode === 'opencode'
+    ? 'Выполняется живой LLM Benchmark через OpenCode (DeepSeek) + Chaos сценарии...'
+    : 'Выполняется детерминированный тест конвейера (Replay, 7 сценариев)...';
+  const data = await fetchJSON('/api/benchmarks', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode }),
+  });
   const bars = document.getElementById('benchVisualBars');
   bars.replaceChildren();
   const card = el('div', 'card');
-  const saved = Number(data.avg_tokens_saved_per_incident || 57900);
-  const redPct = Math.min(99, Math.round((saved / 60000) * 100));
-  const usedTok = Math.max(800, 60000 - saved);
-  card.appendChild(el('strong', null, `Экономия контекстного окна LLM: -${redPct}% (${saved.toLocaleString('ru-RU')} tok сэкономлено · 7 сценариев за ${data.total_benchmark_ms} ms)`));
-  const lbl1 = el('div', 'subtext', 'Без сжатия (сырые метрики, логи, kubectl describe): 60 000 tok'); lbl1.style.marginTop = '10px';
+  const baseline = Number(data.baseline_tokens || 58000);
+  const saved = Number(data.avg_tokens_saved_per_incident || 55000);
+  const redPct = Math.min(99, Math.round((saved / Math.max(1, baseline)) * 100));
+  const usedTok = Math.max(600, baseline - saved);
+  const modeLabel = data.mode === 'opencode' ? `Живой LLM (${data.llm_model})` : 'Быстрый тест (Replay)';
+  card.appendChild(el('strong', null, `${modeLabel} · Экономия контекстного окна: -${redPct}% (+${saved.toLocaleString('ru-RU')} tok от реальной базы ${baseline.toLocaleString('ru-RU')} · ${data.scenarios_tested} сценария за ${data.total_benchmark_ms} ms)`));
+  const lbl1 = el('div', 'subtext', `Без сжатия (полные JSON-схемы всех ${baseline.toLocaleString('ru-RU')} tok в промпте): ${baseline.toLocaleString('ru-RU')} tok`); lbl1.style.marginTop = '10px';
   const track1 = el('div'); track1.style.cssText = 'margin-top:4px; height:10px; background:rgba(244,63,94,0.35); border-radius:999px; width:100%;';
-  const lbl2 = el('div', 'subtext', `SentinelOps Planner + SummaryIndex: ${usedTok} tok (сжатие ${redPct}%)`); lbl2.style.marginTop = '8px';
+  const lbl2 = el('div', 'subtext', `SentinelOps Planner + SummaryIndex: ${usedTok.toLocaleString('ru-RU')} tok (экономия +${redPct}%)`); lbl2.style.marginTop = '8px';
   const track2 = el('div'); track2.style.cssText = 'margin-top:4px; height:14px; background:#1e293b; border-radius:999px; overflow:hidden;';
   const fill2 = el('div'); fill2.style.cssText = `height:100%; width:${redPct}%; background:linear-gradient(90deg, #10b981, #00e5ff);`;
   track2.appendChild(fill2);

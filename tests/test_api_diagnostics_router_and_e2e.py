@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -37,10 +38,11 @@ def test_api_v2_systemd_and_bareos_endpoints(tmp_path: Path) -> None:
     assert data_sys["fleet_summary"]["status"] == "critical"
     assert data_sys["units"][0]["health_state"] == "oom_killed"
 
+    recent_ts = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
     resp_bar = client.post(
         "/api/v2/diagnostics/bareos",
         json={
-            "list_jobs_raw": "| JobId | Name | StartTime | Type | Level | JobFiles | JobBytes | JobStatus |\n| 1 | PG-Full | 2026-12-13 01:00:00 | B | F | 100 | 104857600 | T |\n",
+            "list_jobs_raw": f"| JobId | Name | StartTime | Type | Level | JobFiles | JobBytes | JobStatus |\n| 1 | PG-Full | {recent_ts} | B | F | 100 | 104857600 | T |\n",
             "list_volumes_raw": "| MediaId | VolumeName | Pool | VolStatus | Enabled | VolBytes | MaxVolBytes |\n| 1 | V1 | Default | Append | 1 | 1000 | 10000 |\n",
             "cluster_name": "pg-lab",
             "archived_count": 200,

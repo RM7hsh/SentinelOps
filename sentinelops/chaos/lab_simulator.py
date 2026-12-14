@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
 @dataclass
@@ -231,21 +231,40 @@ class ChaosLabState:
 
     def __init__(self) -> None:
         self.active_faults: Dict[str, str] = {}  # target_host -> scenario_key
+        self.recovered_hosts: Dict[str, str] = {}  # transient post-HITL verification cache
 
     def inject(self, scenario_key: str) -> ChaosScenario:
         if scenario_key not in SCENARIOS:
             raise ValueError(f"Unknown scenario '{scenario_key}'. Available: {list(SCENARIOS)}")
         sc = SCENARIOS[scenario_key]
+        self.recovered_hosts.pop(sc.target_host, None)
         self.active_faults[sc.target_host] = scenario_key
         return sc
 
     def recover_for_host(self, target_host: str) -> Optional[ChaosScenario]:
         key = self.active_faults.pop(target_host, None)
+        if key:
+            self.recovered_hosts[target_host] = key
         return SCENARIOS.get(key) if key else None
+
+    def clear_recovered(self, target_host: str) -> None:
+        self.recovered_hosts.pop(target_host, None)
 
     def get_active_for_host(self, target_host: str) -> Optional[ChaosScenario]:
         key = self.active_faults.get(target_host)
         return SCENARIOS.get(key) if key else None
+
+    def get_chaos_state_for_host(self, target_host: str) -> Optional[Tuple[ChaosScenario, bool]]:
+        """Returns (scenario, is_active) ONLY if host is currently in active_faults or transient Chaos recovery."""
+        if not target_host:
+            return None
+        if target_host in self.active_faults:
+            sc = SCENARIOS.get(self.active_faults[target_host])
+            return (sc, True) if sc else None
+        if target_host in self.recovered_hosts:
+            sc = SCENARIOS.get(self.recovered_hosts[target_host])
+            return (sc, False) if sc else None
+        return None
 
     def find_scenario(self, host_or_query: str) -> Optional[ChaosScenario]:
         if host_or_query in self.active_faults:

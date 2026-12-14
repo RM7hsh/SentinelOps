@@ -34,28 +34,39 @@ class TriagePlanner:
         hypotheses: List[str] = []
         primary_domain = "linux_host"
 
-        if any(k in combined for k in ("k8s", "kubernetes", "pod", "crashloop", "deployment", "ingress", "503", "valkey", "cilium", "argocd")):
+        k8s_keywords = (
+            "k8s", "kubernetes", "pod", "crashloop", "deployment", "ingress", "503",
+            "valkey", "cilium", "argocd", "ceph", "osd", "rook", "httproute",
+            "validatingpolicy", "statefulset", "daemonset", "endpointslice", "pvc", "crd",
+        )
+        host_keywords = (
+            "node", "disk", "ssh", "memory", "ram", "oom", "cpu", "host", "docker",
+            "container", "процесс", "памят", "диск", "ps ", "systemd", "core-01",
+            "obs-01", "wiki-01", "nora-01", "git-01", "lb-01", "k8s-w-",
+        )
+        if any(k in combined for k in k8s_keywords):
             primary_domain = "kubernetes"
             selected_domains.append("kubernetes")
-            if any(k in combined for k in ("node", "disk", "ssh", "memory", "host")):
+            if any(k in combined for k in host_keywords):
                 selected_domains.append("linux_host")
             hypotheses = [
-                "CrashLoopBackOff / failed readiness probe due to dependency unavailability (Valkey/DB)",
-                "Gateway / Ingress 503 caused by zero ready endpoints or upstream timeout",
+                "CrashLoopBackOff / CRD degradation (Rook-Ceph OSD / Gateway HTTPRoute / Valkey)",
+                "Gateway / Ingress 503 or node-level CPU/RAM/Disk pressure affecting cluster workloads",
             ]
-        elif any(k in combined for k in ("oom", "memory", "ram", "swap", "killed", "памят", "ingestor")):
+        elif any(k in combined for k in ("oom", "memory", "ram", "swap", "killed", "памят", "ingestor", "утеч")):
             primary_domain = "linux_host"
             selected_domains.append("linux_host")
+            selected_domains.append("kubernetes")
             hypotheses = [
-                "Unbounded in-memory queue or RSS leak triggering Linux OOM Killer",
-                "Insufficient memory limits or swap thrashing degrading service throughput",
+                "High RSS process or container memory leak triggering OOM Killer / cgroup throttle",
+                "Insufficient memory limits or swap thrashing across Linux processes / Kubernetes pods",
             ]
         elif any(k in combined for k in ("disk", "space", "var/log", "journal", "iowait", "диск", "место")):
             primary_domain = "linux_host"
             selected_domains.append("linux_host")
             hypotheses = [
-                "Unrotated systemd-journald or container logs exhausting root filesystem",
-                "High disk I/O wait delaying VictoriaLogs / database writes",
+                "Unrotated systemd-journald or container overlay logs exhausting /var or /opt filesystem",
+                "High disk I/O wait delaying database / Ceph OSD / VictoriaLogs writes",
             ]
         else:
             primary_domain = "linux_host"
@@ -65,13 +76,17 @@ class TriagePlanner:
                 "Network port reachability or upstream service degradation",
             ]
 
+        all_tools = registry.list_tools(domains=None)
         scoped_tools = registry.list_tools(domains=selected_domains)
-        # Estimate scoped system prompt + selected JSON schemas
+        # Estimate scoped system prompt + selected JSON schemas vs real monolithic full-catalog baseline
         import json
 
         schema_tokens = estimate_tokens(json.dumps(scoped_tools, ensure_ascii=False))
         scoped_total = 680 + schema_tokens
-        savings = ContextBudgetManager.calculate_domain_savings(len(scoped_tools), scoped_total)
+        real_baseline = ContextBudgetManager.estimate_monolithic_baseline(all_tools)
+        savings = ContextBudgetManager.calculate_domain_savings(
+            len(scoped_tools), scoped_total, baseline_tokens=real_baseline
+        )
 
         return TriagePlan(
             domain=primary_domain,
